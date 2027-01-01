@@ -217,9 +217,21 @@ function mealTime(kind, base) {
   d.setHours(...MEAL_TIME[kind]);
   return d > new Date() ? new Date() : d;
 }
+/* Telas abertas a partir de outra: o × e o voltar do celular retornam à anterior, no mesmo ponto da lista. */
+let screen = null, trail = [];
+const leave = () => { if (sheet.open && screen) trail.push({ open: screen, top: sheet.scrollTop }); screen = null; };
+function goBack() {
+  const last = trail.pop();
+  if (!last) return sheet.close();
+  last.open();
+  sheet.scrollTop = last.top;
+}
+sheet.addEventListener("close", () => { screen = null; trail = []; });
+sheet.addEventListener("cancel", (e) => { if (e.target === sheet && trail.length) { e.preventDefault(); goBack(); } });
 let startKind = null; // refeição escolhida antes de registrar; null: pelo horário
 function openStart(kind = null) {
   startKind = kind;
+  screen = () => openStart(kind);
   draft = null;
   endRecorder();
   recPurpose = "meal";
@@ -248,6 +260,8 @@ function dishPicker(kind) {
     <button class="link" id="all-dishes">Ver todos e cadastrar</button></section>`;
 }
 function openDishes() {
+  const top = trail.at(-1)?.open === openDishes ? trail.pop().top : 0; // voltou depois de salvar ou apagar
+  screen = openDishes;
   draft = null;
   endRecorder();
   recPurpose = "dishes";
@@ -260,6 +274,7 @@ function openDishes() {
     <button class="link center-btn" id="new-dish">Montar à mão</button>
     <section class="dishes">${groups.map(([l, list]) => `<h2>${l}</h2><ul>${list.map((d) => dishRow(d, true)).join("")}</ul>`).join("") || `<p class="empty">Cadastre o que vocês comem sempre, como pão com ovo.</p>`}</section>`;
   if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = top;
 }
 /** Próximo número livre de "Opção N" naquela refeição. */
 function optionNumber(kind, wanted = 0, taken = []) {
@@ -289,6 +304,7 @@ function reviewDishes({ dishes: made, notes, transcript }) {
     const items = fromTable(d.items).map(({ name, grams, ...i }) => ({ name, grams, ...Object.fromEntries(MACROS.map((m) => [m, i[m]])) }));
     return { name: `Opção ${number}: ${d.title}`, kind: d.meal, prep: d.prep, items };
   });
+  leave();
   sheet.innerHTML = `<form id="dishes-review"><div class="sheet-head"><h1>${rows.length === 1 ? "Confira o prato" : `Confira os ${rows.length} pratos`}</h1>
       <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
     ${transcript ? `<p class="hint tight">Você disse: “${esc(transcript)}”</p>` : ""}${notes ? `<p class="alert">${esc(notes)}</p>` : ""}
@@ -1241,14 +1257,14 @@ document.addEventListener("click", async (e) => {
     else if (b.dataset.log) openStart(b.dataset.log);
     else if (b.dataset.day) { day = atMidnight(day, Number(b.dataset.day)); await draw(); }
     else if (b.dataset.auth) { authMode = b.dataset.auth; drawAuth(); }
-    else if (b.hasAttribute("data-close")) sheet.close();
+    else if (b.hasAttribute("data-close")) goBack();
     else if (b.id === "manual") openReview("manual", [blank()]);
     else if (b.dataset.keep) await keepOption(b);
-    else if (b.dataset.dish) useDish(b.dataset.dish);
-    else if (b.dataset.dishEdit) openDish(dishes.find((d) => d.id === b.dataset.dishEdit));
+    else if (b.dataset.dish) { leave(); useDish(b.dataset.dish); sheet.scrollTop = 0; }
+    else if (b.dataset.dishEdit) { leave(); openDish(dishes.find((d) => d.id === b.dataset.dishEdit)); sheet.scrollTop = 0; }
     else if (b.dataset.portion) setPortion(Number(b.dataset.portion));
-    else if (b.id === "all-dishes") openDishes();
-    else if (b.id === "new-dish") openDish();
+    else if (b.id === "all-dishes") { leave(); openDishes(); }
+    else if (b.id === "new-dish") { leave(); openDish(); sheet.scrollTop = 0; }
     else if (b.id === "to-dish") { keepMeta(); openDish({ kind: draft.kind }, draft.items); }
     else if (b.id === "del-dish") {
       if (await ask("Apagar prato?", "Ele sai da lista dos dois. As refeições já registradas não mudam.", "Apagar")) {
