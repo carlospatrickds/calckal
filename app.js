@@ -584,7 +584,7 @@ function drawReview() {
     ${d.dish ? `<label>Nome do prato<input name="dish_name" maxlength="80" value="${esc(d.dish.name)}" placeholder="Pão com ovo"></label>
       <label>Costuma ser<select name="kind"><option value="">Qualquer refeição</option>${Object.entries(KINDS).map(([k, l]) =>
         `<option value="${k}" ${k === d.dish.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <p class="hint tight">Ingredientes de uma porção, com tudo o que vai no preparo, como margarina e óleo:</p>`
+      <p class="hint tight">Ingredientes de uma porção. Diga o nome e a quantidade, e o app calcula as calorias. Inclua margarina e óleo.</p>`
     : `<div class="two meta"><label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
       `<option value="${k}" ${k === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label>Quando<input type="datetime-local" name="when" value="${d.when}" max="${localInput(new Date(Date.now() + 6e4))}"></label></div>${d.from ? `
@@ -593,8 +593,8 @@ function drawReview() {
       ${d.from.prep ? `<details class="prep"><summary>Modo de preparo</summary><p>${esc(d.from.prep)}</p></details>` : ""}` : ""}`}
     <ol class="items">${d.items.map((i, n) => `<li data-n="${n}">
       <label class="wide">Alimento<input data-f="name" maxlength="120" list="foods" autocomplete="off" value="${esc(i.name)}"></label>
-      <label>Gramas<input data-f="grams" inputmode="decimal" value="${esc(i.grams)}"></label>
-      <label>kcal<input data-f="kcal" inputmode="decimal" value="${esc(i.kcal)}"></label>
+      <label>Quantidade<input data-f="grams" maxlength="40" placeholder="50 g, 75 ml, 1 unidade" value="${esc(i.grams)}"></label>
+      <label>kcal<input data-f="kcal" inputmode="decimal" placeholder="automático" ${d.dish ? "readonly tabindex=\"-1\"" : ""} value="${esc(i.kcal)}"></label>
       <button type="button" class="icon" data-remove="${n}" aria-label="Remover item ${n + 1}">×</button>
       ${i.confidence ? `<small class="wide ${i.confidence === "baixa" ? "low" : ""}">${esc(i.portion)} · confiança ${{ baixa: "baixa, confira", media: "média", alta: "alta" }[i.confidence]}</small>` : ""}
       <p class="wide allergy" data-allergy>${allergyNote(i.name)}</p>
@@ -649,28 +649,103 @@ const drawTotal = () => {
     ? `Com esta refeição, o dia fica em ${nf(after)} de ${nf(target)} kcal: ${after <= target ? `sobram ${nf(target - after)}` : `${nf(after - target)} acima`}.` : "";
 };
 function editItem(input) {
-  const li = input.closest("li");
-  const i = draft.items[li.dataset.n];
-  const f = input.dataset.f;
+  const li = input.closest("li"), i = draft.items[li.dataset.n], f = input.dataset.f;
+  const kcal = $("[data-f=kcal]", li), qty = $("[data-f=grams]", li);
   i[f] = input.value;
-  if (f === "name") $("[data-allergy]", li).innerHTML = allergyNote(i.name);
-  const known = f === "name" && foodByName(i.name);
-  if (known) {
-    const g = num(i.grams) > 0 ? num(i.grams) : Number(known.unit_grams) || 100;
+  if (f === "name") {
+    $("[data-allergy]", li).innerHTML = allergyNote(i.name);
+    i.rate = null; i.confidence = null;
+    i.kcal = ""; kcal.value = "";
+  }
+  const known = foodByName(i.name);
+  if (f === "name" && known) {
+    const g = (!isBlank(i.grams) && toGrams(i.grams, known)) || Number(known.unit_grams) || 100;
     Object.assign(i, { grams: g, ...portion(known, g) });
     setRate(i);
-    $("[data-f=grams]", li).value = g;
-    $("[data-f=kcal]", li).value = i.kcal;
+    qty.value = g;
+    kcal.value = i.kcal;
   }
-  if (f === "grams" && i.rate && num(i.grams) > 0) {
-    MACROS.forEach((k) => { i[k] = Math.round(i.rate[k] * num(i.grams) * 10) / 10; });
-    $("[data-f=kcal]", li).value = i.kcal;
+  if (f === "grams") {
+    const g = toGrams(i.grams, known);
+    if (g > 0 && i.rate) {
+      i.grams = g;
+      MACROS.forEach((k) => { i[k] = Math.round(i.rate[k] * g * 10) / 10; });
+    } else if (i.rate || draft.dish) i.kcal = ""; // vazio ou medida caseira: recalcula ao sair do campo
+    kcal.value = i.kcal;
   }
   if (f === "kcal") setRate(i);
   $("[data-swap]", li).innerHTML = swapSelect(i, Number(li.dataset.n));
   drawTotal();
 }
+const isBlank = (v) => String(v ?? "").trim() === "";
+const needsCalc = (i) => !!i.name.trim() && (isBlank(i.kcal) || !(num(i.grams) > 0));
+/** "50", "50 g", "75 ml", "0,5 kg" ou, para alimento com medida na lista, "2 unidades". null: só a IA resolve. */
+function toGrams(text, food) {
+  const m = /^(\d+(?:[.,]\d+)?|meia?|uma?|duas|dois)\s*([a-zà-ú ]*)$/i.exec(String(text).trim());
+  if (!m) return null;
+  const word = m[1].toLowerCase(), n = { mei: 0.5, meia: 0.5, um: 1, uma: 1, dois: 2, duas: 2 }[word] ?? num(word), unit = m[2].trim().toLowerCase();
+  if (!/^\d/.test(word) && !unit) return null;
+  if (!unit || /^(g|gr|gramas?|ml)$/.test(unit)) return n;
+  if (/^(kg|quilos?|l|litros?)$/.test(unit)) return n * 1000;
+  const one = (t) => t.replace(/\b(unidade|fatia|colher)(e?s)\b/g, "$1").replace(/^(un|und|unid)$/, "unidade");
+  return food?.unit_grams && one(unit) === one(food.unit_label.toLowerCase()) ? n * Number(food.unit_grams) : null;
+}
+/** Calcula um ingrediente: pela tabela da casa quando dá, senão pela IA. Mantém o nome escrito pela pessoa. */
+function calcItem(i) {
+  i.pending ??= (async () => {
+    const name = i.name.trim(), asked = `${name}|${i.grams}`, known = foodByName(name);
+    const g = isBlank(i.grams) ? known && (Number(known.unit_grams) || 100) : toGrams(i.grams, known);
+    let result;
+    if (known && g > 0) result = { grams: g, ...portion(known, g) };
+    else {
+      const amount = isBlank(i.grams) ? "uma porção comum de " : g > 0 ? `${g} g de ` : `${String(i.grams).trim()} de `;
+      const { items } = await store.ai({ mode: "text", text: `Um único alimento: ${amount}${name}`, foods: foods.map((f) => f.name) });
+      const found = fromTable(items), grams = sum(found, "grams");
+      if (!(grams > 0)) throw new Error(`Não reconheci "${name}". Confira o nome.`);
+      const k = (g > 0 ? g : grams) / grams;
+      result = { grams: Math.round(grams * k * 10) / 10, ...Object.fromEntries(MACROS.map((m) => [m, Math.round(sum(found, m) * k * 10) / 10])) };
+    }
+    if (`${i.name.trim()}|${i.grams}` !== asked) return; // a pessoa mudou enquanto calculava
+    Object.assign(i, result);
+    setRate(i);
+  })().finally(() => { i.pending = null; });
+  return i.pending;
+}
+/** Calcula assim que a pessoa termina de preencher nome e quantidade. */
+async function autoCalc(input) {
+  const li = input.closest("li"), mine = draft, i = draft.items[li.dataset.n];
+  if (!needsCalc(i) || isBlank(i.grams)) return;
+  const kcal = $("[data-f=kcal]", li);
+  kcal.placeholder = "calculando…";
+  try { await calcItem(i); } catch (e) { toast(e.message); }
+  if (draft !== mine || !li.isConnected) return;
+  kcal.placeholder = "automático";
+  if (needsCalc(i)) return;
+  const qty = $("[data-f=grams]", li);
+  if (document.activeElement !== qty) qty.value = i.grams;
+  kcal.value = i.kcal;
+  $("[data-swap]", li).innerHTML = swapSelect(i, Number(li.dataset.n));
+  drawTotal();
+}
 async function saveReview(form) {
+  const unknown = draft.items.filter(needsCalc);
+  if (unknown.length) {
+    keepMeta();
+    const mine = draft, btn = $(".primary", form);
+    btn.dataset.busy = "Calculando…";
+    return busy(btn, async () => {
+      await Promise.all(unknown.map(calcItem));
+      if (draft !== mine || !sheet.open) return;
+      keepMeta();
+      drawReview();
+      toast("Calculei o que faltava. Confira e toque em salvar.");
+    });
+  }
+  // Linhas em branco são ignoradas quando há outras preenchidas.
+  if (draft.items.some((i) => i.name.trim())) {
+    const filled = draft.items.filter((i) => i.name.trim());
+    if (filled.length < draft.items.length) { keepMeta(); draft.items = filled; drawReview(); form = $("#review"); }
+  }
   const items = draft.items.map((i) => ({
     name: i.name.trim(), grams: num(i.grams), kcal: num(i.kcal),
     protein_g: i.protein_g, carbs_g: i.carbs_g, fat_g: i.fat_g, raw: i,
@@ -1127,6 +1202,7 @@ document.addEventListener("change", (e) => {
   if (t.id === "pantry-file" && t.files[0]) readPantryFile(t);
   if (t.id === "label-photo" && t.files[0]) readLabel(t);
   if (t.id === "swap-food") { swap = { id: t.value, grams: foods.find((f) => f.id === t.value).unit_grams ?? 100 }; draw(); }
+  if (t.dataset.f === "grams" || t.dataset.f === "name") autoCalc(t);
   if (t.dataset.use) useSwap(t);
   if (t.name === "kind" && t.form?.id === "review" && !draft.dish) {
     // Mudou a refeição: o horário acompanha.
