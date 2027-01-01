@@ -172,7 +172,8 @@ Responda em português do Brasil, direto, em até 120 palavras, em texto simples
 Quando a pessoa pedir uma refeição, um cardápio ou o que comer, monte de verdade: preencha "options" com 1 a 3 pratos e deixe
 "answer" com 1 ou 2 frases sobre a escolha, sem gramas nem calorias, porque o app ajusta as porções e mostra os números.
 Em "options": "meal" é a refeição pedida (ou a próxima que falta, pelo horário); "items" usa SOMENTE nomes exatos de "foods" (só o nome, sem o que vem depois dos dois-pontos),
-de 2 a 5 por prato, dando preferência ao que está em "pantry" e usando só "pantry" se a pessoa pedir pelo que há em casa;
+de 2 a 5 por prato, e SOMENTE os que estão em "pantry" (o que há em casa). Exceção: "pantry" com menos de 4 alimentos, ou a
+pessoa falar em comprar. Se faltar algo importante em casa, como proteína ou verdura, diga em "answer" o que valeria comprar;
 "grams" é o peso do alimento pronto. Siga "usual" daquela refeição e o costume da região: nada de comida de almoço no café da
 manhã, a não ser que a pessoa peça ou costume comer. Complete o que faltou no dia, como proteína, verdura ou fruta.
 Se "pantry" estiver vazio, avise em "answer" que preencher a despensa melhora a sugestão.

@@ -344,9 +344,12 @@ async function askAI(f) {
   if (question.length < 3) return toast("Escreva sua pergunta.");
   await busy($(".primary", f), async () => {
     const { today, eaten, context } = await askContext();
+    // A despensa é a regra; fora dela, só se a pessoa falar em comprar ou se houver pouca coisa em casa.
+    const home = homeFoods(), shopping = /compr|mercado|feira|supermerc/i.test(question);
+    const allowed = home.length >= 4 && !shopping ? home : foods.filter((x) => safeForMe(x.name));
     const history = chat.slice(-3).map(({ q, a, options }) => ({ question: q, answer: a, dishes: options.map((o) => o.title) }));
     const r = await store.ai({ mode: "ask", ask: { question, history, context },
-      names: foods.filter((x) => safeForMe(x.name)).map((x) => x.name) });
+      names: allowed.map((x) => x.name) });
     if (me !== asker) return;
     const target = context.target;
     const options = target ? r.options.filter(isSafeOption).map((o) =>
