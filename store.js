@@ -61,6 +61,8 @@ async function supabaseStore() {
         .gte("eaten_at", from.toISOString()).lt("eaten_at", to.toISOString()).order("eaten_at")),
     saveMeal: async (m) =>
       ok(await db.rpc("save_meal", { p_kind: m.kind, p_source: m.source, p_eaten_at: m.eaten_at, p_items: m.items })),
+    updateMeal: async (m) =>
+      ok(await db.rpc("update_meal", { p_id: m.id, p_kind: m.kind, p_eaten_at: m.eaten_at, p_items: m.items })),
     deleteMeal: async (id) => ok(await db.from("meals").delete().eq("id", id)),
     ai: async (request) => {
       const { data, error } = await db.functions.invoke("analyze-meal", { body: request });
@@ -152,6 +154,7 @@ function demoStore() {
       meals[uid].filter((m) => new Date(m.eaten_at) >= from && new Date(m.eaten_at) < to)
         .sort((a, b) => a.eaten_at.localeCompare(b.eaten_at)),
     saveMeal: async ({ items, ...m }) => { meals.a.push({ ...m, id: "n" + ++n, meal_items: items }); },
+    updateMeal: async ({ id, items, ...m }) => { Object.assign(meals.a.find((x) => x.id === id), m, { meal_items: items }); },
     deleteMeal: async (id) => { meals.a = meals.a.filter((m) => m.id !== id); },
     ai: async ({ mode, suggest, purpose }) => {
       await sleep();

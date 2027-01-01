@@ -13,6 +13,7 @@ alter default privileges in schema public grant execute on functions to anon, au
 \ir ../supabase/migrations/0005_allergies.sql
 \ir ../supabase/migrations/0006_ai_limit.sql
 \ir ../supabase/migrations/0007_dishes.sql
+\ir ../supabase/migrations/0008_edit_meal.sql
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b'), ('00000000-0000-0000-0000-00000000000c');
 insert into public.household_members values ('00000000-0000-0000-0000-00000000000a', 'A'), ('00000000-0000-0000-0000-00000000000b', 'B');
 
@@ -22,10 +23,14 @@ select public.save_meal('almoco', 'foto', now(), '[{"name":"Arroz","grams":120,"
 insert into public.weights (measured_on, weight_kg) values (current_date, 72.9);
 insert into public.weights (measured_on, weight_kg) values (current_date, 72.5)
   on conflict (user_id, measured_on) do update set weight_kg = excluded.weight_kg;
+select public.update_meal(:'meal', 'jantar', now(), '[{"name":"Arroz","grams":100,"kcal":128},{"name":"Feijão","grams":100,"kcal":76},{"name":"Ovo","grams":50,"kcal":88}]');
+do $$ begin
+  assert (select count(*) from public.meal_items) = 3 and (select kind from public.meals) = 'jantar', 'edição não gravou';
+end $$;
 select set_config('test.meal', :'meal', false);
 
 do $$ begin
-  assert (select count(*) from public.meal_items) = 2, 'itens salvos';
+  assert (select count(*) from public.meal_items) = 3, 'itens salvos';
   insert into public.profiles (sex, birth_date, height_cm, activity) values ('F', '1990-01-01', 165, 1.2);
   update public.profiles set goal = 'perder', goal_kg = 1.5, goal_days = 40, goal_start = current_date, goal_start_kg = 70;
   begin update public.profiles set goal_days = null; assert false, 'plano incompleto';
@@ -41,10 +46,12 @@ end $$;
 
 set test.uid = '00000000-0000-0000-0000-00000000000b';
 do $$ declare n int; begin
-  assert (select count(*) from public.meal_items) = 2 and (select count(*) from public.weights) = 1, 'B deveria ver A';
+  assert (select count(*) from public.meal_items) = 3 and (select count(*) from public.weights) = 1, 'B deveria ver A';
   assert (select count(*) from public.household_members) = 2 and (select count(*) from public.foods) > 40, 'lista da casa';
   delete from public.meals; get diagnostics n = row_count; assert n = 0, 'B apagou de A';
   update public.weights set weight_kg = 99; get diagnostics n = row_count; assert n = 0, 'B editou A';
+  begin perform public.update_meal(current_setting('test.meal')::uuid, 'cafe', now(), '[{"name":"x","grams":1,"kcal":1}]'); assert false, 'B editou refeição de A';
+  exception when raise_exception then null; end;
   perform public.save_pantry('[{"name":"Arroz","quantity":"2 kg"},{"name":"arroz ","quantity":"1 kg"},{"name":"Ovo"}]', false);
   perform public.save_pantry(jsonb_build_array(jsonb_build_object('name', 'ARROZ', 'quantity', '5 kg', 'food_id', (select id from public.foods limit 1))), false);
   assert (select count(*) from public.pantry_items) = 2, 'duplicou';
