@@ -11,6 +11,7 @@ alter default privileges in schema public grant execute on functions to anon, au
 \ir ../supabase/migrations/0003_goal_plan.sql
 \ir ../supabase/migrations/0004_pantry.sql
 \ir ../supabase/migrations/0005_allergies.sql
+\ir ../supabase/migrations/0006_ai_limit.sql
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b'), ('00000000-0000-0000-0000-00000000000c');
 insert into public.household_members values ('00000000-0000-0000-0000-00000000000a', 'A'), ('00000000-0000-0000-0000-00000000000b', 'B');
 
@@ -28,7 +29,7 @@ do $$ begin
   update public.profiles set goal = 'perder', goal_kg = 1.5, goal_days = 40, goal_start = current_date, goal_start_kg = 70;
   begin update public.profiles set goal_days = null; assert false, 'plano incompleto';
   exception when check_violation then null; end;
-  for i in 1..20 loop assert public.consume_analysis() = 20 - i, 'cota'; end loop;
+  for i in 1..40 loop assert public.consume_analysis() = 40 - i, 'cota'; end loop;
   assert public.consume_analysis() = -1 and public.consume_analysis() = -1, 'limite';
   begin update public.analysis_usage set used = 0; assert false, 'zerou a cota';
   exception when insufficient_privilege then null; end;

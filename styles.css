@@ -134,7 +134,7 @@ textarea { width: 100%; font: inherit; font-size: 1rem; color: var(--ink); backg
 p.rec-box { text-align: center; } .rec-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; background: var(--lanche); margin-right: .5rem; } .rec-dot.live { animation: blink 1.2s infinite; }
 @keyframes blink { 50% { opacity: .25; } } @media (prefers-reduced-motion: reduce) { .rec-dot.live { animation: none; } }
 .allergy { margin: 0; color: var(--danger); font-weight: 600; font-size: .9rem; } .allergy:empty { display: none; }
-em.no { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--danger) !important; } .hint.tight { margin: -.4rem 0 0; }
+em.no { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--danger) !important; } .hint.tight { margin: -.4rem 0 .8rem; }
 .ask-btn { margin-bottom: 1rem; } #chat p { white-space: pre-line; overflow-wrap: anywhere; } .q { margin: .8rem 0 .5rem 2.5rem; padding: .6rem .8rem; border-radius: .9rem .9rem .2rem .9rem; background: var(--main); color: var(--on-main); } .a { margin: 0 1rem .6rem 0; padding: .7rem .8rem; border-radius: .9rem .9rem .9rem .2rem; background: var(--bg); }
 .examples { display: grid; justify-items: start; margin-bottom: .5rem; }
 .missing { color: var(--soft); font-size: .9rem; } #chat .option { margin: .6rem 0 1.2rem; } .q { scroll-margin-top: 1rem; }

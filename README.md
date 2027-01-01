@@ -66,7 +66,7 @@ São escolhas conservadoras de projeto. Peça a revisão de um nutricionista ant
 
 ## Limite de uso
 
-São 20 usos de IA (foto, gravação, relato, rótulo, despensa, sugestão, pergunta ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
+São 40 usos de IA (foto, gravação, relato, rótulo, despensa, sugestão, pergunta ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
 
 ## Antes de abrir ao público
 

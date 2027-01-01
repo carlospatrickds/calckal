@@ -682,8 +682,8 @@ async function viewSwaps() {
 const foodLink = (cur) => `<option value="">Sem dados nutricionais</option>${foodOptions(cur)}`;
 function openPantry() {
   sheet.innerHTML = `<div class="sheet-head"><h1>Despensa</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
-    <label class="photo small"><input type="file" id="pantry-photo" accept="image/*"><strong>Ler um print ou foto</strong>
-      <span>Do app da despensa ou da lista de compras</span></label>
+    <label class="photo small"><input type="file" id="pantry-photo" accept="image/*" multiple><strong>Ler prints ou fotos</strong>
+      <span>Selecione todos de uma vez, até ${MAX_PRINTS}</span></label>
     <form id="pantry-add" class="two meta rev"><label>Adicionar item<input name="name" maxlength="120" required></label>
       <button class="primary" data-busy="…">Incluir</button></form>
     ${pantry.length ? `<ul class="list pantry">${pantry.map((p) => {
@@ -694,15 +694,41 @@ function openPantry() {
     }).join("")}</ul>` : `<p class="empty">Nada na despensa ainda.</p>`}`;
   if (!sheet.open) sheet.showModal();
 }
+const MAX_PRINTS = 12;
+/** Junta os itens de vários prints; nomes repetidos viram um só. */
+function mergeItems(lists) {
+  const byName = new Map();
+  for (const i of lists.flat()) {
+    const key = i.name.toLowerCase().replace(/\s+/g, " ").trim(), old = byName.get(key);
+    byName.set(key, old ? { ...old, quantity: old.quantity || i.quantity, food: old.food || i.food } : i);
+  }
+  return [...byName.values()].slice(0, 200);
+}
 async function readPantry(input) {
+  const files = [...input.files].slice(0, MAX_PRINTS);
+  if (input.files.length > MAX_PRINTS) toast(`Vou ler os primeiros ${MAX_PRINTS}. Envie os outros depois.`);
   const strong = $("strong", input.closest("label"));
   input.disabled = true;
-  strong.textContent = "Lendo a imagem…";
+  let done = 0, lastError = null;
+  const progress = () => { strong.textContent = files.length > 1 ? `Lendo os prints… ${done} de ${files.length}` : "Lendo a imagem…"; };
+  progress();
+  const lists = files.map(() => []), queue = files.map((file, n) => ({ file, n })), names = foods.map((f) => f.name);
+  const worker = async () => {
+    for (let job; (job = queue.shift());) {
+      if (!input.isConnected || !sheet.open) return;
+      try {
+        lists[job.n] = (await store.ai({ mode: "pantry", image: await shrink(job.file, 2000), foods: names })).items;
+        done += 1;
+      } catch (e) { lastError = e; }
+      progress();
+    }
+  };
   try {
-    const { items } = await store.ai({ mode: "pantry", image: await shrink(input.files[0], 2000), foods: foods.map((f) => f.name) });
+    await Promise.all([worker(), worker(), worker()]);
+    const items = mergeItems(lists);
     if (!input.isConnected || !sheet.open) return;
-    if (!items.length) throw new Error("Não encontrei alimentos nessa imagem.");
-    sheet.innerHTML = `<form id="pantry-review"><div class="sheet-head"><h1>Confira os itens</h1>
+    if (!items.length) throw lastError ?? new Error("Não encontrei alimentos nessas imagens.");
+    sheet.innerHTML = `<form id="pantry-review"><div class="sheet-head"><h1>Confira os ${items.length} itens</h1>
         <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
       <ul class="list pantry">${items.map((i, n) => `<li><label class="check"><input type="checkbox" name="on" value="${n}" checked>
         <span>${esc(i.name)}${i.quantity ? ` · ${esc(i.quantity)}` : ""}</span></label>
@@ -710,10 +736,11 @@ async function readPantry(input) {
       ${pantry.length ? `<label class="check"><input type="checkbox" name="replace"><span>Trocar a despensa inteira por esta lista</span></label>` : ""}
       <button class="primary">Salvar na despensa</button></form>`;
     $("#pantry-review").items = items;
+    if (lastError) toast(`Li ${done} de ${files.length}. Salve estes e envie de novo só os que faltaram.`);
   } catch (e) {
     toast(e.message);
     input.disabled = false; input.value = "";
-    strong.textContent = "Ler um print ou foto";
+    strong.textContent = "Ler prints ou fotos";
   }
 }
 async function savePantry(f, items, replace) {
