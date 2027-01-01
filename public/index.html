@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Déficit Calórico</title>
+<meta name="description" content="Registro de refeições e estimativa de gasto calórico.">
+<meta name="theme-color" content="#e9efe6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131c18" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="out">
+<p id="demo" hidden>Demonstração: dados fictícios, nada é salvo</p>
+<main><p class="empty">Carregando…</p></main>
+<nav aria-label="Principal">
+  <button data-tab="hoje">Hoje</button>
+  <button data-tab="peso">Peso</button>
+  <button data-tab="perfil">Perfil</button>
+  <button id="new">Registrar</button>
+</nav>
+<dialog id="sheet" aria-label="Registrar refeição"></dialog>
+<dialog id="confirm" aria-label="Confirmação"></dialog>
+<div id="toast" role="status" popover="manual"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

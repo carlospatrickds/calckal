@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHandler } from "../supabase/functions/analyze-meal/handler.ts";
+
+const JPEG = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array(40).fill(1)]).toString("base64");
+const food = { name: "Arroz", portion: "4 colheres", grams: 120, kcal: -5, protein_g: 3, carbs_g: 33, fat_g: 99999, confidence: "alta" };
+const answer = (o) => Response.json({
+  status: "completed",
+  output: [{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: JSON.stringify(o) }] }],
+});
+console.error = () => {};
+
+function setup(over = {}) {
+  const calls = [];
+  const h = createHandler({
+    origin: "*", model: "gpt-6-luna",
+    getUserId: async (t) => (t === "ok" ? "u1" : null), consume: async () => 19,
+    openai: async (b) => { calls.push(b); return answer({ is_food: true, items: [food], notes: "" }); },
+    ...over,
+  });
+  const post = (body, token = "ok") => h(new Request("http://x", {
+    method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body),
+  }));
+  return { h, post, calls };
+}
+
+test("sucesso: limita valores e pede para não guardar", async () => {
+  const { post, calls } = setup();
+  const r = await post({ image: JPEG });
+  assert.equal(r.status, 200);
+  const { items, remaining } = await r.json();
+  assert.deepEqual([items[0].kcal, items[0].fat_g, remaining], [0, 1000, 19]);
+  assert.equal(calls[0].store, false);
+  assert.equal(calls[0].text.format.strict, true);
+});
+test("sem sessão ou com token inválido: 401 e sem custo", async () => {
+  const { post, calls } = setup();
+  assert.equal((await post({ image: JPEG }, null)).status, 401);
+  assert.equal((await post({ image: JPEG }, "ruim")).status, 401);
+  assert.equal(calls.length, 0);
+});
+test("imagem inválida é recusada antes de gastar cota", async () => {
+  let used = 0;
+  const { post } = setup({ consume: async () => ++used });
+  for (const image of [undefined, "https://x/y.jpg", "data:image/svg+xml;base64,AAAA", "data:image/png;base64," + JPEG.split(",")[1],
+    "data:image/jpeg;base64," + "A".repeat(3_400_000)]) assert.equal((await post({ image })).status, 400);
+  assert.equal(used, 0);
+});
+test("limite diário: 429 sem chamar a OpenAI", async () => {
+  const { post, calls } = setup({ consume: async () => -1 });
+  assert.equal((await post({ image: JPEG })).status, 429);
+  assert.equal(calls.length, 0);
+});
+test("falhas da OpenAI viram 502", async () => {
+  for (const openai of [async () => Response.json({ error: { code: "x" } }, { status: 429 }), async () => Response.json({ status: "incomplete", output: [] })])
+    assert.equal((await setup({ openai }).post({ image: JPEG })).status, 502);
+});
+test("foto sem comida devolve lista vazia; preflight responde", async () => {
+  const { post, h } = setup({ openai: async () => answer({ is_food: false, items: [food], notes: "" }) });
+  assert.deepEqual((await (await post({ image: JPEG })).json()).items, []);
+  assert.equal((await h(new Request("http://x", { method: "OPTIONS" }))).status, 204);
+});

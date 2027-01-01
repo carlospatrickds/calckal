@@ -1,0 +1,47 @@
+-- Testa permissões num Postgres local vazio: psql -v ON_ERROR_STOP=1 -f tests/rls.sql
+create role anon; create role authenticated;
+create schema auth; grant usage on schema auth, public to anon, authenticated;
+create table auth.users (id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+-- Imita o padrão antigo do Supabase, que libera tudo para anon/authenticated.
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant execute on functions to anon, authenticated;
+\ir ../supabase/migrations/0001_initial_schema.sql
+insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
+
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select public.save_meal('almoco', 'foto', now(), '[{"name":"Arroz","grams":120,"kcal":154,"protein_g":3},{"name":"Feijão","grams":100,"kcal":76}]') as meal \gset
+insert into public.weights (measured_on, weight_kg) values (current_date, 72.9);
+insert into public.weights (measured_on, weight_kg) values (current_date, 72.5)
+  on conflict (user_id, measured_on) do update set weight_kg = excluded.weight_kg;
+select set_config('test.meal', :'meal', false);
+
+do $$ begin
+  assert (select count(*) from public.meal_items) = 2, 'itens salvos';
+  for i in 1..20 loop assert public.consume_analysis() = 20 - i, 'cota'; end loop;
+  assert public.consume_analysis() = -1 and public.consume_analysis() = -1, 'limite';
+  begin update public.analysis_usage set used = 0; assert false, 'zerou a cota';
+  exception when insufficient_privilege then null; end;
+  begin perform public.save_meal('almoco', 'foto', now(), '[{"name":"x","grams":-1,"kcal":1}]'); assert false, 'aceitou inválido';
+  exception when check_violation then null; end;
+  assert (select count(*) from public.meals) = 1, 'refeição órfã';
+end $$;
+
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+do $$ declare n int; begin
+  assert (select count(*) from public.meals) + (select count(*) from public.meal_items)
+       + (select count(*) from public.weights) + (select count(*) from public.analysis_usage) = 0, 'B viu dados de A';
+  delete from public.meals; get diagnostics n = row_count; assert n = 0, 'B apagou de A';
+  begin insert into public.meal_items (meal_id, name, grams, kcal) values (current_setting('test.meal')::uuid, 'x', 1, 1); assert false, 'B anexou item em A';
+  exception when foreign_key_violation then null; end;
+  begin insert into public.weights (user_id, measured_on, weight_kg) values ('00000000-0000-0000-0000-00000000000a', '2026-01-01', 70); assert false, 'B gravou como A';
+  exception when insufficient_privilege then null; end;
+end $$;
+
+set role anon; set test.uid = '';
+do $$ begin
+  begin perform 1 from public.meals; assert false, 'anon leu'; exception when insufficient_privilege then null; end;
+  begin perform public.consume_analysis(); assert false, 'anon usou cota'; exception when insufficient_privilege then null; end;
+end $$;
+\echo RLS OK
