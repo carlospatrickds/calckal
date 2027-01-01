@@ -242,7 +242,7 @@ const dishRow = (d, edit) => `<li><button data-dish="${esc(d.id)}"><span>${esc(d
 /** Os da refeição escolhida vêm primeiro, depois os que servem para qualquer uma. */
 function dishPicker(kind) {
   const list = dishes.filter((d) => d.kind === kind || !d.kind);
-  return `<section class="dishes"><h2>Pratos prontos</h2>${list.length ? `<ul>${list.slice(0, 6).map((d) => dishRow(d)).join("")}</ul>`
+  return `<section class="dishes pick"><h2>Pratos prontos</h2>${list.length ? `<ul>${list.slice(0, 20).map((d) => dishRow(d)).join("")}</ul>`
     : `<p class="hint">Nenhum prato para esta refeição ainda.</p>`}
     <button class="link" id="all-dishes">Ver todos e cadastrar</button></section>`;
 }

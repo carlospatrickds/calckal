@@ -148,3 +148,4 @@ em.no { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--dan
 .portion { display: grid; grid-template-columns: repeat(4, 1fr); gap: .35rem; margin: 0; padding: 0; border: 0; } .portion legend { color: var(--soft); font-size: .88rem; margin-bottom: .25rem; padding: 0; }
 .portion button { min-height: 2.75rem; padding: 0 .2rem; border: 1.5px solid var(--line); border-radius: .6rem; background: none; font-size: .88rem; font-weight: 600; } .portion [aria-pressed=true] { background: var(--main); border-color: var(--main); color: var(--on-main); }
 .prep summary { color: var(--main); font-weight: 600; min-height: 2rem; } .prep p { margin: .2rem 0 0; white-space: pre-line; }
+.dishes.pick > ul { max-height: 17rem; overflow-y: auto; }
