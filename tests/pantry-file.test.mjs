@@ -7,10 +7,10 @@ const file = (items, extra = {}) => JSON.stringify({ app: "despensa-ai", type: "
 test("liga produtos de nota fiscal aos alimentos da casa", () => {
   const cases = {
     "PAO FRANCES kg": "Pão francês", "Cuscuz 500G": "Cuscuz de milho cozido", "COXA DE FRANGO CONG.ZIP 1kg SADIA": "Coxa de frango cozida sem pele",
-    "FILE DE PEITO CONG.JAGUA BDJ.1kg": "Peito de frango grelhado sem pele", "Macarrão de Sêmola Penne Vitarella Speciale 400 g": "Macarrão cozido",
+    "FILE DE PEITO CONG.JAGUA BDJ.1kg": "Peito de frango assado sem pele", "Macarrão de Sêmola Penne Vitarella Speciale 400 g": "Macarrão cozido",
     "BANANA PRATA/PACOVAN kg PRATA": "Banana-prata", "CEBOLA BRANCA kg": "Cebola crua", "Farinha de mandioca": "Farinha de mandioca torrada",
     "REFRIG.COCA-COLA PET 600ML ZERO": "Refrigerante zero", "Açúcar demerara": "Açúcar", "Café solúvel": "Café sem açúcar", "Feijão": "Feijão carioca cozido",
-    "Leite condensado": "Leite condensado", "Nescau": "Achocolatado em pó", "Biscoito maizena tradicional": "Biscoito maisena", "Ovos 30un": "Ovo de galinha cozido",
+    "Leite condensado": "Leite condensado", "Nescau": "Achocolatado em pó", "Biscoito maizena tradicional": "Biscoito maisena", "Ovos 30un": "Ovo frito ou mexido (pouca margarina)",
     "Farinha Trigo Farina": "", "Bolacha de leite em pó": "", "Mistura para bolo": "", "Sal": "", "Farinha de milho": "", "LIMAO TAITI kg": "", "Leite em pó": "", "Molho de tomate": "",
   };
   for (const [name, food] of Object.entries(cases)) assert.equal(matchFood(name), food, name);
