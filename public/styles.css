@@ -119,3 +119,10 @@ dialog::backdrop { background: rgb(8 18 13 / .55); }
 .center-btn { display: block; margin: .3rem auto 0; }
 .swap:empty { display: none; } .photo.small { padding: 1rem; margin: 0; }
 #food .hint { margin: 0; }
+.plan { margin: 0 0 1rem; } .plan p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .8rem; margin: 0 0 .35rem; font-size: .92rem; } .plan span { color: var(--soft); }
+progress { display: block; width: 100%; height: .5rem; appearance: none; border: 0; border-radius: 1rem; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-progress-value { background: var(--main); } progress::-moz-progress-bar { background: var(--main); }
+.swaps em { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--main); white-space: nowrap; }
+#pantry-add { align-items: end; margin-top: .8rem; } .pantry li { align-items: center; gap: .5rem; } .pantry span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .pantry small { display: block; color: var(--soft); }
+#pantry-review li { display: grid; gap: .5rem; }
+.option { border-top: 1px solid var(--line); padding: 1rem 0 0; margin-top: 1rem; } .option h2 { display: flex; justify-content: space-between; gap: 1rem; } .option h2 b { flex: none; } .option p { margin: .4rem 0; }

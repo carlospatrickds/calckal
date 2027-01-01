@@ -38,6 +38,9 @@ async function supabaseStore() {
       return ok(r);
     },
     deleteFood: async (id) => ok(await db.from("foods").delete().eq("id", id)),
+    pantry: async () => ok(await db.from("pantry_items").select("id,name,quantity,food_id").order("name")),
+    savePantry: async (items, replace) => ok(await db.rpc("save_pantry", { p_items: items, p_replace: replace })),
+    deletePantry: async (id) => ok(await db.from("pantry_items").delete().eq("id", id)),
     profile: async (uid) => ok(await db.from("profiles").select("*").eq("user_id", uid).maybeSingle()),
     saveProfile: async (p) => ok(await db.from("profiles").upsert({ ...p, updated_at: new Date().toISOString() })),
     weights: async (uid) =>
@@ -85,8 +88,10 @@ function demoStore() {
   const people = { a: { k: 1, kg: 74.6 }, b: { k: 1.4, kg: 92.3 } };
   let n = 0;
   const profiles = {
-    a: { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, goal: "leve", needs_professional: false },
-    b: { sex: "M", birth_date: "1990-02-03", height_cm: 178, activity: 1.2, goal: "leve", needs_professional: false },
+    a: { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false,
+      goal: "perder", goal_kg: 1.5, goal_days: 40, goal_start: dayKey(ago(9)), goal_start_kg: 73.3 },
+    b: { sex: "M", birth_date: "1990-02-03", height_cm: 178, activity: 1.2, needs_professional: false,
+      goal: "perder", goal_kg: 1.5, goal_days: 40, goal_start: dayKey(ago(9)), goal_start_kg: 91 },
   };
   const weights = {}, meals = {};
   for (const [id, { k, kg }] of Object.entries(people)) {
@@ -106,6 +111,8 @@ function demoStore() {
       add(d, "jantar", 19, [d % 3 ? "Cuscuz" : "Batata", 180], [d % 2 ? "Coxa" : "Ovo", 110]);
     }
   }
+  let pantry = [["Arroz", "2 kg", "Arroz branco cozido"], ["Ovos", "12", "Ovo de galinha cozido"], ["Cuscuz", "1 pacote", "Cuscuz de milho cozido"]]
+    .map(([name, quantity, food_id]) => ({ id: name, name, quantity, food_id }));
   const sleep = () => new Promise((r) => setTimeout(r, 700));
   return {
     onAuth: (cb) => setTimeout(() => cb("INITIAL_SESSION", { id: "a" })),
@@ -113,6 +120,12 @@ function demoStore() {
     foods: async () => foods,
     saveFood: async (f) => { foods = [...foods.filter((x) => x.id !== f.id), { ...f, id: f.id ?? "f" + ++n }]; },
     deleteFood: async (id) => { foods = foods.filter((f) => f.id !== id); },
+    pantry: async () => pantry,
+    savePantry: async (items, replace) => {
+      const names = new Set(items.map((i) => i.name.toLowerCase()));
+      pantry = [...(replace ? [] : pantry.filter((p) => !names.has(p.name.toLowerCase()))), ...items.map((i) => ({ ...i, id: i.name }))];
+    },
+    deletePantry: async (id) => { pantry = pantry.filter((p) => p.id !== id); },
     profile: async (uid) => profiles[uid],
     saveProfile: async (p) => { profiles.a = p; },
     weights: async (uid) => weights[uid],
@@ -131,6 +144,10 @@ function demoStore() {
         summary: "Texto de exemplo: na demonstração, a IA não é consultada.",
         points: ["Aqui aparecem a constância dos registros e a proteína da semana.", "E trocas possíveis com os alimentos da lista da casa."],
       };
+      if (mode === "suggest") return { options: [{ title: "Cuscuz com ovo (exemplo)", tip: "Na demonstração, a IA não é consultada.",
+        items: [{ food: "Cuscuz de milho cozido", grams: 150 }, { food: "Ovo de galinha cozido", grams: 100 }] }] };
+      if (mode === "pantry") return { items: [
+        { name: "Macaxeira (exemplo)", quantity: "1 kg", food: "Macaxeira cozida" }, { name: "Goiabada (exemplo)", quantity: "1", food: "" }] };
       if (mode === "label") return { name: "Produto de exemplo", group: "outro", kcal: 250, protein_g: 5, carbs_g: 40, fat_g: 8 };
       const of = (name, g, portionText, confidence) => ({ ...item(name, g), name: foods.find((f) => f.name.startsWith(name)).name, portion: portionText, confidence });
       return {

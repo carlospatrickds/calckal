@@ -4,6 +4,8 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 
 - Cada pessoa tem login, meta e porções próprias. Os membros veem os dados uns dos outros, mas só editam os seus.
 - Lista de alimentos da casa, com trocas de mesmas calorias e aviso quando a proteína cai.
+- Despensa da casa, preenchida à mão ou por print/foto; as trocas mostram primeiro o que há em casa.
+- Sugestão de refeição: a IA combina o que há na despensa e o app ajusta as porções à meta de cada um.
 - Resumo de 7 dias calculado pelo app; a IA só comenta os números.
 - IA (OpenAI, via Supabase Edge Function) para foto de refeição, rótulo e leitura da semana. Nenhuma foto é guardada no Supabase.
 
@@ -20,7 +22,7 @@ Com os dois campos de `public/config.js` vazios, o app abre em modo demonstraç�
 
 ## 1. Supabase
 
-1. Crie ou escolha um projeto. Se o projeto já tiver outro app, confira antes se não existem tabelas com os nomes `profiles`, `weights`, `meals`, `meal_items`, `foods`, `household_members` ou `analysis_usage`.
+1. Crie ou escolha um projeto. Se o projeto já tiver outro app, confira antes se não existem tabelas com os nomes `profiles`, `weights`, `meals`, `meal_items`, `foods`, `pantry_items`, `household_members` ou `analysis_usage`.
 2. Execute, em ordem, os arquivos de `supabase/migrations` no SQL Editor.
 3. Em Authentication, deixe o login por e-mail ativo, a senha mínima em 8 caracteres e cadastre a URL do app em URL Configuration (Site URL e Redirect URLs).
 4. Com a Supabase CLI:
@@ -53,14 +55,14 @@ A chave da OpenAI fica só no servidor. Defina também um limite de gasto no pai
 - Menor de 18 anos: sem meta.
 - Gravidez, lactação, transtorno alimentar, doença ou remédio que afete o peso: sem meta. O app guarda só uma marca, sem perguntar qual é o caso.
 - IMC abaixo de 20: manutenção, nunca déficit. Abaixo de 18,5, também um alerta.
-- Déficit de no máximo 20% do gasto e cerca de 500 kcal.
+- O plano (quilos e prazo) vira déficit diário a 7.700 kcal por kg, com teto de 20% do gasto e 500 kcal. Se passar do limite, o app mostra a estimativa realista.
 - Meta nunca abaixo da TMB nem de 1.200 kcal (mulheres) ou 1.500 kcal (homens).
 
 São escolhas conservadoras de projeto. Peça a revisão de um nutricionista antes de abrir ao público.
 
 ## Limite de uso
 
-São 20 usos de IA (foto, rótulo ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
+São 20 usos de IA (foto, rótulo, despensa, sugestão ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
 
 ## Antes de abrir ao público
 

@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ageOn, calculate, equivalents, summarize } from "../public/calc.js";
+import { ageOn, calculate, fitMeal, mealBudget, planStatus, equivalents, summarize } from "../public/calc.js";
 
 const today = new Date(2027, 0, 1);
-const p = { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, goal: "leve", needs_professional: false };
+const p = { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false,
+  goal: "perder", goal_kg: 1, goal_days: 40, goal_start: "2027-01-01", goal_start_kg: 72.9 };
 
 test("Mifflin-St Jeor", () => {
-  // 10*72,9 + 6,25*165 - 5*34 - 161 = 1429,25; x1,375 = 1965,2; -10% = 1768,7
+  // 10*72,9 + 6,25*165 - 5*34 - 161 = 1429,25; x1,375 = 1965,2; 1 kg em 40 dias = -192,5
   const r = calculate(p, 72.9, today);
   assert.deepEqual([r.age, r.bmr, r.tdee, r.target], [34, 1430, 1970, 1770]);
 });
@@ -20,15 +21,15 @@ test("menor de idade e quem precisa de acompanhamento ficam sem meta", () => {
 });
 test("IMC baixo nunca gera déficit", () => {
   for (const kg of [45, 53]) {
-    const r = calculate({ ...p, goal: "moderado" }, kg, today);
+    const r = calculate({ ...p, goal_start_kg: kg }, kg, today);
     assert.equal(r.target, r.tdee);
     assert.equal(r.alerts.length, 1);
   }
 });
 test("em toda a faixa, a meta respeita os limites", () => {
-  for (const sex of ["F", "M"]) for (const goal of ["leve", "moderado"]) for (const activity of [1.2, 1.55, 1.725])
+  for (const sex of ["F", "M"]) for (const goal_kg of [1.5, 10]) for (const activity of [1.2, 1.55, 1.725])
     for (let h = 120; h <= 230; h += 10) for (let kg = 30; kg <= 350; kg += 10) for (const y of [1930, 1960, 2000]) {
-      const r = calculate({ ...p, sex, goal, activity, height_cm: h, birth_date: `${y}-01-01` }, kg, today);
+      const r = calculate({ ...p, sex, goal_kg, goal_start_kg: kg, activity, height_cm: h, birth_date: `${y}-01-01` }, kg, today);
       assert.ok(r.target <= r.tdee && r.deficit <= 510, JSON.stringify(r));
       assert.ok(r.target >= Math.min(r.tdee, Math.max(r.bmr, sex === "F" ? 1200 : 1500)), JSON.stringify(r));
     }
@@ -51,4 +52,27 @@ test("resumo ignora dias sem registro", () => {
   const s = summarize([day("a", 1000, 900), day("b"), day("c", 3000)], 2000);
   assert.deepEqual([s.logged, s.kcal, s.near, s.top[0].times], [2, 2450, 1, 3]);
   assert.equal(summarize([day("a")], null).near, null);
+});
+test("plano: conta os dias, termina e volta à manutenção", () => {
+  assert.deepEqual([planStatus(p, 72.4, today).day, planStatus(p, 72.4, today).lost], [1, 0.5]);
+  assert.equal(calculate(p, 72, new Date(2027, 1, 9)).plan.day, 40);
+  const over = calculate(p, 72, new Date(2027, 1, 10));
+  assert.equal(over.target, over.tdee);
+  assert.match(over.alerts[0], /terminou/);
+  assert.equal(planStatus({ ...p, goal: "manter" }, 72, today), null);
+});
+test("plano acima do limite avisa a estimativa realista", () => {
+  const r = calculate({ ...p, height_cm: 162, activity: 1.2, goal_kg: 2, goal_start_kg: 62 }, 62, today);
+  assert.equal(r.target, Math.max(r.target, r.bmr));
+  assert.match(r.alerts[0], /limite do app.*kg em 40 dias/);
+});
+test("sugestão cabe nas calorias sem encolher demais", () => {
+  assert.equal(mealBudget("almoco", 2000, 500), 700);
+  assert.equal(mealBudget("jantar", 2000, 1950), 340);
+  const egg = { ...food("Ovo", ["proteina"], 145.7, 13.3), unit_grams: 50 };
+  const meal = [{ food: food("Cuscuz", ["carbo"], 113.5, 2.2), grams: 100 }, { food: egg, grams: 100 }, { food: food("Cenoura", ["verdura"], 30, 1), grams: 80 }];
+  const out = fitMeal(meal, 400), total = out.reduce((t, i) => t + i.kcal, 0);
+  assert.ok(Math.abs(total - 400) < 45, total);
+  assert.equal(out[1].grams % 25, 0);
+  assert.equal(out[2].grams, 80);
 });

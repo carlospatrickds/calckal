@@ -76,3 +76,16 @@ test("semana: envia só o resumo, sem imagem, e limita o tamanho", async () => {
   assert.equal((await post({ mode: "outro", image: JPEG })).status, 400);
   assert.equal(calls.length, 1);
 });
+
+test("despensa: só aceita correspondência que exista na lista", async () => {
+  const items = [{ name: "Arroz Tio X", quantity: "2 kg", food: "Arroz branco cozido" }, { name: "Cuscuz", quantity: "", food: "Inventado" }, { name: " ", quantity: "", food: "" }];
+  const r = await setup({ openai: async () => answer({ items }) }).post({ mode: "pantry", image: JPEG, foods: ["Arroz branco cozido"] });
+  assert.deepEqual((await r.json()).items, [items[0], { ...items[1], food: "" }]);
+});
+
+test("sugestão: descarta alimento que não há em casa", async () => {
+  const options = [{ title: "A", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Cuscuz", grams: 120 }, { food: "Salmão", grams: 90 }] },
+    { title: "B", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Salmão", grams: 1 }] }];
+  const r = await (await setup({ openai: async () => answer({ options }) }).post({ mode: "suggest", suggest: { foods: ["Ovo", "Cuscuz"] } })).json();
+  assert.deepEqual(r.options.map((o) => [o.title, o.items.length]), [["A", 2]]);
+});

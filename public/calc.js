@@ -7,8 +7,8 @@ export const ACTIVITY = [
   [1.725, "Intenso: exercício 6 a 7 dias por semana"],
 ];
 
-const DEFICIT = { manter: 0, leve: 0.1, moderado: 0.2 };
-const MAX_DEFICIT = 500;
+const KCAL_PER_KG = 7700; // aproximação usual para 1 kg de peso corporal
+const MAX_SHARE = 0.2, MAX_DEFICIT = 500;
 const FLOOR = { F: 1200, M: 1500 };
 const r10 = (n) => Math.round(n / 10) * 10;
 
@@ -16,6 +16,20 @@ export function ageOn(birth, today = new Date()) {
   const [y, m, d] = birth.split("-").map(Number);
   const before = today.getMonth() + 1 < m || (today.getMonth() + 1 === m && today.getDate() < d);
   return today.getFullYear() - y - (before ? 1 : 0);
+}
+
+const DAY_MS = 86_400_000;
+const utcDay = (key) => Date.parse(key + "T00:00:00Z");
+
+/** Situação do plano "perder X kg em Y dias"; null quando o objetivo é manter. */
+export function planStatus(p, weightKg, today = new Date()) {
+  if (p.goal !== "perder") return null;
+  const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const day = Math.round((now - utcDay(p.goal_start)) / DAY_MS) + 1, days = Number(p.goal_days);
+  return {
+    day, days, active: day <= days, kg: Number(p.goal_kg), startKg: Number(p.goal_start_kg),
+    lost: Math.round((Number(p.goal_start_kg) - weightKg) * 10) / 10,
+  };
 }
 
 /** target é null quando o app não deve sugerir meta. */
@@ -43,24 +57,32 @@ export function calculate(profile, weightKg, today = new Date()) {
     };
   }
 
-  let deficit = Math.min(tdee * DEFICIT[profile.goal], MAX_DEFICIT);
+  const plan = planStatus(profile, w, today);
+  const wanted = plan?.active ? (plan.kg * KCAL_PER_KG) / plan.days : 0;
+  let deficit = Math.min(wanted, tdee * MAX_SHARE, MAX_DEFICIT);
+  let limited = deficit < wanted;
   if (bmi < 18.5) {
     alerts.push("Seu IMC está abaixo de 18,5. O app não sugere déficit; vale conversar com um profissional de saúde.");
     deficit = 0;
-  } else if (bmi < 20 && deficit) {
-    alerts.push("Seu IMC já está perto do limite inferior da faixa de referência. Usamos manutenção em vez de déficit.");
+  } else if (deficit && Math.min(bmi, (plan.startKg - plan.kg) / (h / 100) ** 2) < 20) {
+    alerts.push("Esse objetivo levaria seu IMC para perto do limite inferior da faixa de referência. Usamos manutenção em vez de déficit.");
     deficit = 0;
   }
   let target = r10(tdee - deficit);
   const floor = Math.ceil(Math.max(bmr, FLOOR[profile.sex]) / 10) * 10;
   if (deficit && target < floor) {
     target = Math.min(floor, r10(tdee));
-    alerts.push("O déficit escolhido ficaria baixo demais. Subimos a meta para o mínimo que o app aceita.");
+    limited = true;
   }
+  if (deficit && limited) {
+    const kg = ((r10(tdee) - target) * plan.days) / KCAL_PER_KG;
+    alerts.push(`Para não baixar demais a alimentação, a meta ficou no limite do app. Nesse ritmo, a estimativa é de ${kg.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} kg em ${plan.days} dias.`);
+  }
+  if (plan && !plan.active) alerts.push("Seu plano terminou. Por enquanto a meta é manter o peso; no Perfil você pode começar outro.");
   if (age >= 65 && target < r10(tdee)) {
     alerts.push("A partir dos 65 anos, perder peso pode levar músculo junto. Faça isso com acompanhamento.");
   }
-  return { ...base, target, deficit: r10(tdee) - target, alerts };
+  return { ...base, target, deficit: r10(tdee) - target, plan, alerts };
 }
 
 export const GROUPS = {
@@ -102,4 +124,23 @@ export function summarize(days, target) {
     near: target ? logged.filter((r) => Math.abs(r.kcal - target) <= target * 0.1).length : null,
     top: Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, times]) => ({ name, times })),
   };
+}
+
+const MEAL_SHARE = { cafe: 0.25, almoco: 0.35, lanche: 0.12, jantar: 0.28 };
+/** Calorias para uma refeição. O que já foi comido reduz a sugestão, mas nunca além de 40%. */
+export const mealBudget = (kind, target, eaten) =>
+  r10(Math.max(Math.min(target * MEAL_SHARE[kind], target - eaten), target * MEAL_SHARE[kind] * 0.6));
+
+/** A IA escolhe os alimentos; aqui as porções são ajustadas para caber nas calorias. */
+export function fitMeal(items, budget) {
+  const kcal = (list) => list.reduce((t, i) => t + portion(i.food, i.grams).kcal, 0);
+  const fixed = items.filter((i) => i.food.groups[0] === "verdura" || i.food.groups[0] === "outro");
+  const rest = items.filter((i) => !fixed.includes(i));
+  const k = Math.min(1.6, Math.max(0.5, (budget - kcal(fixed)) / (kcal(rest) || 1)));
+  return items.map((i) => {
+    // Ovo e pão saem em meias unidades; o resto, de 5 em 5 g.
+    const step = i.food.unit_grams ? Number(i.food.unit_grams) / 2 : 5;
+    const grams = fixed.includes(i) ? i.grams : Math.max(step, Math.round((i.grams * k) / step) * step);
+    return { food: i.food, grams, ...portion(i.food, grams) };
+  });
 }

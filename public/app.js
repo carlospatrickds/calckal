@@ -1,4 +1,4 @@
-import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, portion, summarize } from "./calc.js";
+import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, mealBudget, planStatus, portion, summarize } from "./calc.js";
 import { createStore, dayKey, isDemo } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -10,7 +10,7 @@ const sum = (items, k) => items.reduce((t, i) => t + Number(i[k] || 0), 0);
 
 const main = $("main");
 let store, me = null, who = null, tab = "hoje", day = new Date(), draft = null, drawId = 0;
-let members = [], foods = [], people = {}; // people: { [id]: { profile, weights } }
+let members = [], foods = [], pantry = [], people = {}; // people: { [id]: { profile, weights } }
 let swap = { id: null, grams: 100 }, insight = null;
 
 /* ---------- utilidades ---------- */
@@ -86,7 +86,7 @@ async function load() {
   document.body.classList.remove("out");
   members.sort((a, b) => (b.user_id === me) - (a.user_id === me));
   who = me;
-  [foods] = await Promise.all([store.foods(), ...members.map((m) => loadPerson(m.user_id))]);
+  [foods, pantry] = await Promise.all([store.foods(), store.pantry(), ...members.map((m) => loadPerson(m.user_id))]);
   if (!people[me].profile || !people[me].weights.length) tab = "perfil";
   await draw();
 }
@@ -104,6 +104,14 @@ const result = (id) => {
 const switcher = () => (members.length < 2 ? "" : `<div class="who" role="group" aria-label="De quem são os dados">${members.map((m) =>
   `<button data-who="${esc(m.user_id)}" aria-pressed="${m.user_id === who}">${esc(m.name)}</button>`).join("")}</div>`);
 const alertsHtml = (r) => (r?.alerts ?? []).map((a) => `<p class="alert">${esc(a)}</p>`).join("");
+
+const planHtml = (r) => {
+  const p = r?.target ? r.plan : null;
+  if (!p?.active) return "";
+  const done = p.lost > 0 ? `${nf(p.lost, 1)} kg a menos` : p.lost < 0 ? `${nf(-p.lost, 1)} kg a mais` : "peso igual ao do início";
+  return `<section class="plan"><p><b>Dia ${p.day} de ${p.days}</b><span>${done} (objetivo: ${nf(p.kg, 1)} kg)</span></p>
+    <progress max="${p.days}" value="${p.day}">${p.day}</progress></section>`;
+};
 
 /* ---------- hoje ---------- */
 function plate(meals, target) {
@@ -139,6 +147,7 @@ async function viewDay() {
       <button class="icon" data-day="-1" aria-label="Dia anterior">‹</button><h1>${label}</h1>
       <button class="icon" data-day="1" aria-label="Próximo dia" ${isToday ? "disabled" : ""}>›</button>
     </header>
+    ${planHtml(r)}
     ${plate(meals, r?.target)}
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
       .map(([k, l]) => `<div><dt>${l}</dt><dd>${nf(sum(items, k))} g</dd></div>`).join("")}</dl>
@@ -160,9 +169,44 @@ function openStart() {
     <label class="photo"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
       <span>A IA sugere os alimentos e você confere</span></label>
     <button class="secondary" id="manual">Digitar os alimentos</button>
+    ${result(me)?.target ? `<button class="link center-btn" id="suggest">Sugerir com o que temos em casa</button>` : ""}
     <p class="hint">A foto é reduzida no aparelho e enviada à OpenAI só para a análise. Ela não é guardada neste app.
       Evite fotos com rostos ou documentos.</p>`;
   if (!sheet.open) sheet.showModal();
+}
+/* sugestão: a IA combina alimentos da despensa e o app calcula as porções */
+const homeFoods = () => foods.filter((f) => atHome(f.id));
+function openSuggest() {
+  const enough = homeFoods().length >= 2;
+  sheet.innerHTML = `<form id="suggest-form"><div class="sheet-head"><h1>O que comer?</h1>
+      <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    ${enough ? `<label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
+      `<option value="${k}" ${k === guessKind() ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <button class="primary" data-busy="Pensando…">Ver sugestões</button><div id="options"></div>`
+    : `<p class="empty">Coloque pelo menos dois alimentos com dados nutricionais na despensa.</p>
+      <button type="button" class="secondary" id="pantry">Abrir despensa</button>`}</form>`;
+}
+async function suggest(f) {
+  const kind = f.kind.value, now = new Date();
+  await busy($(".primary", f), async () => {
+    const meals = await store.meals(me, atMidnight(now), atMidnight(now, 1));
+    const budget = mealBudget(kind, result(me).target, sum(meals.flatMap((m) => m.meal_items), "kcal"));
+    const { options } = await store.ai({ mode: "suggest", suggest: { meal: KINDS[kind], kcal: budget, foods: homeFoods().slice(0, 120).map((x) => x.name) } });
+    if (!f.isConnected) return;
+    if (!options.length) throw new Error("Não consegui montar uma sugestão agora. Tente de novo.");
+    f.options = options.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget) }));
+    f.picked = kind;
+    $("#options").innerHTML = f.options.map((o, n) => `<section class="option"><h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
+      <p>${o.items.map((i) => `${nf(i.grams)} g de ${esc(i.food.name)}`).join(", ")}. ${nf(sum(o.items, "protein_g"))} g de proteína.</p>
+      <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar esta</button></section>`).join("");
+  });
+}
+function useOption(n) {
+  const f = $("#suggest-form");
+  day = new Date();
+  openReview("manual", f.options[n].items.map(({ food, ...i }) => ({ ...i, name: food.name })));
+  draft.kind = f.picked;
+  drawReview();
 }
 async function shrink(file, max = 1024) {
   let bmp;
@@ -350,6 +394,7 @@ async function readWeek(btn) {
     insight = await store.ai({ mode: "week", week: {
       ...w, days: rows.slice(0, -1).filter((r) => r.logged).map(({ kcal, protein_g }) => ({ kcal, protein_g })),
       foods: foods.filter((f) => !f.groups.includes("outro")).slice(0, 80).map((f) => f.name),
+      pantry: foods.filter((f) => atHome(f.id)).slice(0, 60).map((f) => f.name),
     } });
     if (tab === "evolucao" && who === me) await draw();
   });
@@ -366,6 +411,7 @@ async function saveWeight(f) {
 }
 
 /* ---------- trocas e alimentos ---------- */
+const atHome = (foodId) => pantry.some((p) => p.food_id === foodId);
 const foodOptions = (cur) => Object.entries(GROUPS).map(([g, label]) => {
   const list = foods.filter((f) => f.groups[0] === g);
   return list.length ? `<optgroup label="${label}">${list.map((f) => `<option value="${esc(f.id)}" ${f.id === cur ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</optgroup>` : "";
@@ -373,10 +419,11 @@ const foodOptions = (cur) => Object.entries(GROUPS).map(([g, label]) => {
 function swapList() {
   const f = foods.find((x) => x.id === swap.id), g = num(swap.grams);
   if (!f || !(g > 0)) return `<p class="empty">Informe a quantidade em gramas.</p>`;
-  const p = portion(f, g), list = equivalents(f, g, foods);
+  const p = portion(f, g);
+  const list = equivalents(f, g, foods).sort((a, b) => atHome(b.food.id) - atHome(a.food.id));
   const unit = (x, grams) => (x.unit_grams ? ` (${nf(grams / x.unit_grams, 1)} ${esc(x.unit_label)})` : "");
   return `<p class="status">${nf(g)} g${unit(f, g)}: <b>${nf(p.kcal)} kcal</b> e ${nf(p.protein_g)} g de proteína</p>
-    ${list.length ? `<ul class="list swaps">${list.map((e) => `<li><span>${esc(e.food.name)}${e.lessProtein ? `<small>${nf(e.lessProtein)} g a menos de proteína</small>` : ""}</span>
+    ${list.length ? `<ul class="list swaps">${list.map((e) => `<li><span>${esc(e.food.name)}${atHome(e.food.id) ? ` <em>em casa</em>` : ""}${e.lessProtein ? `<small>${nf(e.lessProtein)} g a menos de proteína</small>` : ""}</span>
       <b>${nf(e.grams)} g<small>${unit(e.food, e.grams).replace(/[()]/g, "")}</small></b></li>`).join("")}</ul>` : `<p class="empty">Não há troca cadastrada para este alimento.</p>`}
     <p class="hint">Mesmas calorias, com o alimento pronto para comer. Fonte de ${esc(f.name)}: ${esc(f.source)}.</p>`;
 }
@@ -386,9 +433,72 @@ async function viewSwaps() {
     <div class="card two meta rev"><label>Alimento<select id="swap-food">${foodOptions(swap.id)}</select></label>
       <label>Gramas<input id="swap-grams" inputmode="decimal" value="${esc(swap.grams)}"></label></div>
     <div id="swap-list">${swapList()}</div>
-    <button class="secondary" data-food="">Cadastrar alimento</button>
+    <button class="secondary" id="pantry">Despensa (${pantry.length} ${pantry.length === 1 ? "item" : "itens"})</button>
+    <button class="link center-btn" data-food="">Cadastrar alimento</button>
     ${swap.id ? `<button class="link center-btn" data-food="${esc(swap.id)}">Editar o alimento escolhido</button>` : ""}`;
 }
+/* despensa */
+const foodLink = (cur) => `<option value="">Sem dados nutricionais</option>${foodOptions(cur)}`;
+function openPantry() {
+  sheet.innerHTML = `<div class="sheet-head"><h1>Despensa</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
+    <label class="photo small"><input type="file" id="pantry-photo" accept="image/*"><strong>Ler um print ou foto</strong>
+      <span>Do app da despensa ou da lista de compras</span></label>
+    <form id="pantry-add" class="two meta rev"><label>Adicionar item<input name="name" maxlength="120" required></label>
+      <button class="primary" data-busy="…">Incluir</button></form>
+    ${pantry.length ? `<ul class="list pantry">${pantry.map((p) => {
+      const f = foods.find((x) => x.id === p.food_id);
+      return `<li><span>${esc(p.name)}${p.quantity ? ` · ${esc(p.quantity)}` : ""}<small>${f ? esc(f.name) : "Sem dados nutricionais"}</small></span>
+        ${f ? "" : `<button class="link" data-new-food="${esc(p.name)}">Cadastrar</button>`}
+        <button class="icon" data-pantry-del="${esc(p.id)}" aria-label="Tirar ${esc(p.name)}">×</button></li>`;
+    }).join("")}</ul>` : `<p class="empty">Nada na despensa ainda.</p>`}`;
+  if (!sheet.open) sheet.showModal();
+}
+async function readPantry(input) {
+  const strong = $("strong", input.closest("label"));
+  input.disabled = true;
+  strong.textContent = "Lendo a imagem…";
+  try {
+    const { items } = await store.ai({ mode: "pantry", image: await shrink(input.files[0], 2000), foods: foods.map((f) => f.name) });
+    if (!input.isConnected || !sheet.open) return;
+    if (!items.length) throw new Error("Não encontrei alimentos nessa imagem.");
+    sheet.innerHTML = `<form id="pantry-review"><div class="sheet-head"><h1>Confira os itens</h1>
+        <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+      <ul class="list pantry">${items.map((i, n) => `<li><label class="check"><input type="checkbox" name="on" value="${n}" checked>
+        <span>${esc(i.name)}${i.quantity ? ` · ${esc(i.quantity)}` : ""}</span></label>
+        <select aria-label="Alimento correspondente a ${esc(i.name)}">${foodLink(foodByName(i.food)?.id)}</select></li>`).join("")}</ul>
+      ${pantry.length ? `<label class="check"><input type="checkbox" name="replace"><span>Trocar a despensa inteira por esta lista</span></label>` : ""}
+      <button class="primary">Salvar na despensa</button></form>`;
+    $("#pantry-review").items = items;
+  } catch (e) {
+    toast(e.message);
+    input.disabled = false; input.value = "";
+    strong.textContent = "Ler um print ou foto";
+  }
+}
+async function savePantry(f, items, replace) {
+  if (!items.length) return toast("Marque pelo menos um item.");
+  await busy($(".primary", f), async () => {
+    await store.savePantry(items, replace);
+    pantry = await store.pantry();
+    openPantry();
+    await draw();
+  });
+}
+const savePantryReview = (f) => savePantry(f, [...f.querySelectorAll("li")].filter((li) => $("input", li).checked).map((li) => {
+  const { name, quantity } = f.items[$("input", li).value];
+  return { name, quantity, food_id: $("select", li).value || null };
+}), !!f.replace?.checked);
+function addPantry(f) {
+  const name = f.elements.name.value.trim();
+  if (!name) return;
+  return savePantry(f, [{ name, quantity: "", food_id: guessFood(name)?.id ?? null }], false);
+}
+/** Liga "arroz" a "Arroz branco cozido"; só quando o começo do nome bate com um único alimento. */
+function guessFood(name) {
+  const hits = foods.filter((f) => f.name.toLowerCase().startsWith(name.toLowerCase()));
+  return foodByName(name) ?? (hits.length === 1 ? hits[0] : null);
+}
+
 let editing = null;
 function openFood(f) {
   editing = f;
@@ -414,7 +524,7 @@ async function readLabel(input) {
   const form = input.form;
   try {
     const { group, remaining, ...r } = await store.ai({ mode: "label", image: await shrink(input.files[0], 1600) });
-    if (form.isConnected) { openFood({ ...r, groups: [group], source: "Rótulo" }); toast("Confira os valores com o rótulo antes de salvar."); }
+    if (form.isConnected) { openFood({ ...r, pantryName: editing?.pantryName, groups: [group], source: "Rótulo" }); toast("Confira os valores com o rótulo antes de salvar."); }
   } catch (e) {
     toast(e.message);
     input.disabled = false; input.value = "";
@@ -439,6 +549,8 @@ async function saveFood(f) {
     await store.saveFood(row);
     foods = await store.foods();
     swap.id = foodByName(row.name)?.id ?? swap.id;
+    const item = pantry.find((p) => !p.food_id && p.name === editing?.pantryName);
+    if (item) { await store.savePantry([{ name: item.name, quantity: item.quantity, food_id: swap.id }], false); pantry = await store.pantry(); }
     sheet.close();
     await draw();
     toast("Alimento salvo.");
@@ -448,7 +560,7 @@ async function saveFood(f) {
 /* ---------- perfil ---------- */
 async function viewProfile() {
   const { profile, weights } = people[me];
-  const p = profile ?? { goal: "manter", activity: 1.2 };
+  const p = profile ?? { goal: "perder", activity: 1.2 };
   const r = result(me);
   const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`).join("");
   return `<header><h1>${profile ? "Perfil e meta" : "Vamos começar"}</h1></header>
@@ -463,7 +575,10 @@ async function viewProfile() {
       <div class="two"><label>Altura (cm)<input name="height_cm" inputmode="decimal" value="${p.height_cm ? esc(Number(p.height_cm)) : ""}" required></label>
       ${weights.length ? "" : `<label>Peso hoje (kg)<input name="kg" inputmode="decimal" required></label>`}</div>
       <label>Atividade física<select name="activity">${opt(ACTIVITY, Number(p.activity))}</select></label>
-      <label>Objetivo<select name="goal">${opt([["manter", "Manter o peso"], ["leve", "Déficit leve (10%)"], ["moderado", "Déficit moderado (20%, até 500 kcal)"]], p.goal)}</select></label>
+      <label>Objetivo<select name="goal" id="goal">${opt([["perder", "Perder peso"], ["manter", "Manter o peso"]], p.goal)}</select></label>
+      <div class="two" id="goal-plan" ${p.goal === "perder" ? "" : "hidden"}>
+        <label>Quantos kg<input name="goal_kg" inputmode="decimal" value="${esc(nf(p.goal_kg ?? 1.5, 1))}"></label>
+        <label>Em quantos dias<input name="goal_days" inputmode="numeric" value="${esc(p.goal_days ?? 40)}"></label></div>
       <label class="check"><input type="checkbox" name="needs_professional" ${p.needs_professional ? "checked" : ""}>
         <span>Estou grávida ou amamentando, tenho ou tive transtorno alimentar, ou tenho uma doença ou uso um remédio que afeta peso ou alimentação.
         <small>Guardamos só esta marca, sem perguntar qual. Com ela, o app não sugere meta. Quem divide o app com você também vê este perfil.</small></span></label>
@@ -477,10 +592,18 @@ async function saveProfile(f) {
   const height = num(v.height_cm), kg = num(v.kg);
   if (!(height >= 120 && height <= 230)) return toast("Informe a altura em centímetros, entre 120 e 230.");
   if ("kg" in v && !(kg >= 30 && kg <= 350)) return toast("Informe um peso entre 30 e 350 kg.");
+  const goal_kg = num(v.goal_kg), goal_days = num(v.goal_days), lose = v.goal === "perder";
+  if (lose && !(goal_kg >= 0.5 && goal_kg <= 10)) return toast("O objetivo pode ir de 0,5 a 10 kg.");
+  if (lose && !(Number.isInteger(goal_days) && goal_days >= 14 && goal_days <= 365)) return toast("O prazo pode ir de 14 a 365 dias.");
+  // Mudar quilos ou prazo, ou salvar depois do fim, começa um plano novo hoje.
+  const { profile: old, weights } = people[me];
+  const keep = lose && old?.goal === "perder" && Number(old.goal_kg) === goal_kg && Number(old.goal_days) === goal_days && planStatus(old, 0).active;
+  const plan = !lose ? { goal_kg: null, goal_days: null, goal_start: null, goal_start_kg: null }
+    : { goal_kg, goal_days, goal_start: keep ? old.goal_start : dayKey(), goal_start_kg: keep ? old.goal_start_kg : weights.at(-1)?.weight_kg ?? kg };
   await busy($(".primary", f), async () => {
     await store.saveProfile({
       sex: v.sex, birth_date: v.birth_date, height_cm: height, activity: Number(v.activity),
-      goal: v.goal, needs_professional: f.needs_professional.checked,
+      goal: v.goal, ...plan, needs_professional: f.needs_professional.checked,
     });
     if ("kg" in v) await store.saveWeight({ measured_on: dayKey(), weight_kg: kg });
     await loadPerson(me);
@@ -505,11 +628,16 @@ document.addEventListener("click", async (e) => {
   try {
     if (b.dataset.tab) { tab = b.dataset.tab; who = me; if (tab === "hoje") day = new Date(); await draw(); scrollTo(0, 0); }
     else if (b.dataset.who) { who = b.dataset.who; await draw(); }
+    else if (b.id === "pantry") openPantry();
+    else if (b.id === "suggest") openSuggest();
+    else if (b.dataset.option) useOption(b.dataset.option);
+    else if (b.dataset.newFood) openFood({ name: b.dataset.newFood, pantryName: b.dataset.newFood });
+    else if (b.dataset.pantryDel) { await store.deletePantry(b.dataset.pantryDel); pantry = await store.pantry(); openPantry(); await draw(); }
     else if (b.id === "insight") await readWeek(b);
     else if (b.dataset.food !== undefined) openFood(foods.find((f) => f.id === b.dataset.food));
     else if (b.id === "del-food") {
       if (await ask("Apagar alimento?", "Ele sai da lista dos dois. As refeições já salvas não mudam.", "Apagar")) {
-        await store.deleteFood(editing.id); foods = await store.foods(); sheet.close(); await draw();
+        await store.deleteFood(editing.id); [foods, pantry] = await Promise.all([store.foods(), store.pantry()]); sheet.close(); await draw();
       }
     }
     else if (b.id === "new") openStart();
@@ -529,7 +657,7 @@ document.addEventListener("click", async (e) => {
   } catch (err) { toast(err.message); }
 });
 document.addEventListener("submit", (e) => {
-  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood }[e.target.id];
+  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
   if (!run) return;
   e.preventDefault();
   run(e.target);
@@ -541,9 +669,11 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "photo" && t.files[0]) analyze(t.files[0]);
+  if (t.id === "pantry-photo" && t.files[0]) readPantry(t);
   if (t.id === "label-photo" && t.files[0]) readLabel(t);
   if (t.id === "swap-food") { swap = { id: t.value, grams: foods.find((f) => f.id === t.value).unit_grams ?? 100 }; draw(); }
   if (t.dataset.use) useSwap(t);
+  if (t.id === "goal") $("#goal-plan").hidden = t.value !== "perder";
 });
 
 /* ---------- início ---------- */
@@ -554,7 +684,7 @@ try {
     if (event === "PASSWORD_RECOVERY") { me = u.id; authMode = "nova"; return drawAuth(); }
     if (authMode === "nova" && u) return;
     if (!u) {
-      me = who = insight = null; members = []; foods = []; people = {}; tab = "hoje"; authMode = "entrar";
+      me = who = insight = null; members = []; foods = []; pantry = []; people = {}; tab = "hoje"; authMode = "entrar";
       if (sheet.open) sheet.close();
       return drawAuth();
     }
