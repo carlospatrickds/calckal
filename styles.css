@@ -148,5 +148,11 @@ em.no { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--dan
 .portion { display: grid; grid-template-columns: repeat(4, 1fr); gap: .35rem; margin: 0; padding: 0; border: 0; } .portion legend { color: var(--soft); font-size: .88rem; margin-bottom: .25rem; padding: 0; }
 .portion button { min-height: 2.75rem; padding: 0 .2rem; border: 1.5px solid var(--line); border-radius: .6rem; background: none; font-size: .88rem; font-weight: 600; } .portion [aria-pressed=true] { background: var(--main); border-color: var(--main); color: var(--on-main); }
 .prep summary { color: var(--main); font-weight: 600; min-height: 2rem; } .prep p { margin: .2rem 0 0; white-space: pre-line; }
-.dishes.pick > ul { max-height: 17rem; overflow-y: auto; }
+#sheet:has(#dish-list) { height: 92dvh; }
+.ways { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin: .8rem 0; } .ways #recorder { margin: 0; } .ways #recorder:has(.rec-box) { grid-column: 1 / -1; }
+.photo.mini { padding: 0; margin: 0; min-height: 3rem; align-content: center; border: 1.5px solid var(--main); border-radius: .8rem; } .photo.mini strong { font-size: 1rem; font-weight: 650; }
+#create { margin-top: .8rem; } .list-title { margin: 1rem 0 0; }
+.find { position: sticky; top: 0; z-index: 1; padding: .6rem 0; background: var(--card); }
+.tabs { display: flex; gap: .35rem; margin-top: .5rem; } .tabs button { flex: 1 1 auto; min-height: 2.75rem; padding: 0 .3rem; border: 1.5px solid var(--line); border-radius: .6rem; background: none; font-size: .88rem; font-weight: 600; } .tabs [aria-pressed=true] { background: var(--main); border-color: var(--main); color: var(--on-main); }
+#dish-list { margin: 0; }
 #dishes-review .list { margin: .5rem 0 0; } #dishes-review .list li { padding: .4rem .2rem; } #dishes-review .check small { color: var(--soft); }

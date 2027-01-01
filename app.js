@@ -220,15 +220,16 @@ function mealTime(kind, base) {
   return d > new Date() ? new Date() : d;
 }
 /* Telas abertas a partir de outra: o × e o voltar do celular retornam à anterior, no mesmo ponto da lista. */
-let screen = null, trail = [];
-const leave = () => { if (sheet.open && screen) trail.push({ open: screen, top: sheet.scrollTop }); screen = null; };
+let screen = null, trail = [], find = { q: "" }; // find: busca e refeição escolhidas na lista de pratos
+const leave = () => { if (sheet.open && screen) trail.push({ open: screen, top: sheet.scrollTop, find: { ...find } }); screen = null; };
 function goBack() {
   const last = trail.pop();
   if (!last) return sheet.close();
+  find = last.find;
   last.open();
   sheet.scrollTop = last.top;
 }
-sheet.addEventListener("close", () => { screen = null; trail = []; });
+sheet.addEventListener("close", () => { screen = null; trail = []; find = { q: "" }; });
 sheet.addEventListener("cancel", (e) => { if (e.target === sheet && trail.length) { e.preventDefault(); goBack(); } });
 let startKind = null; // refeição escolhida antes de registrar; null: pelo horário
 function openStart(kind = null) {
@@ -238,13 +239,16 @@ function openStart(kind = null) {
   endRecorder();
   recPurpose = "meal";
   sheet.innerHTML = `<div class="sheet-head"><h1>${kind ? `Registrar ${KINDS[kind].toLowerCase()}` : "Registrar refeição"}</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
-    ${dishPicker(kind ?? guessKind())}
-    <label class="photo small"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
-      <span>A IA sugere os alimentos e você confere</span></label>
-    <div id="recorder">${recorderHtml()}</div>
-    <form id="tell" class="tell"><label>Ou escreva o que comeu<textarea name="text" rows="2" maxlength="800" placeholder="Ex.: 2 pães com ovo e um copo de café com leite"></textarea></label>
+    <div class="ways">
+      <label class="photo mini"><input type="file" id="photo" accept="image/*"><strong>Usar foto</strong></label>
+      <div id="recorder">${recorderHtml()}</div>
+      <button class="secondary" id="write" aria-expanded="false">Escrever</button>
+      <button class="secondary" id="manual">Alimentos</button></div>
+    <form id="tell" class="tell" hidden><label>O que comeu<textarea name="text" rows="2" maxlength="800" placeholder="Ex.: 2 pães com ovo e um copo de café com leite"></textarea></label>
       <button class="secondary" data-busy="Calculando…">Calcular</button></form>
-    <button class="link center-btn" id="manual">Escolher os alimentos na lista</button>
+    <h2 class="list-title">Pratos prontos</h2>
+    ${dishFinder(kind ?? guessKind())}
+    <button class="link center-btn" id="all-dishes">Cadastrar ou editar pratos</button>
     ${result(me)?.target ? `<button class="link center-btn" id="suggest">Sugerir com o que temos em casa</button>` : ""}
     <p class="hint">Foto, gravação e texto vão para a OpenAI só para a análise. Foto e gravação não são guardadas neste app.
       Evite fotos com rostos ou documentos.</p>`;
@@ -254,12 +258,26 @@ function openStart(kind = null) {
 const dishText = (d) => [d.name, d.prep, ...d.items.map((i) => i.name)].join(" | ");
 const dishRow = (d, edit) => `<li><button data-dish="${esc(d.id)}"><span>${esc(d.name)}${cannotHtml(dishText(d))}<small>${d.items.map((i) => esc(i.name)).join(", ")}</small></span>
     <b>${nf(sum(d.items, "kcal") * portionOf(d.id))} kcal</b></button>${edit ? `<button class="link" data-dish-edit="${esc(d.id)}">Editar</button>` : ""}</li>`;
-/** Os da refeição escolhida vêm primeiro, depois os que servem para qualquer uma. */
-function dishPicker(kind) {
-  const list = dishes.filter((d) => d.kind === kind || !d.kind);
-  return `<section class="dishes pick"><h2>Pratos prontos</h2>${list.length ? `<ul>${list.slice(0, 20).map((d) => dishRow(d)).join("")}</ul>`
-    : `<p class="hint">Nenhum prato para esta refeição ainda.</p>`}
-    <button class="link" id="all-dishes">Ver todos e cadastrar</button></section>`;
+/* Lista de pratos com busca: o texto procura em todas as refeições; sem texto, vale a refeição marcada. */
+const DISH_TABS = { todos: "Todos", cafe: "Café", almoco: "Almoço", lanche: "Lanche", jantar: "Jantar" };
+const plain = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+function dishList() {
+  const words = plain(find.q).split(/\s+/).filter(Boolean), edit = screen === openDishes;
+  const hits = dishes.filter((d) => words.length ? words.every((w) => plain(`${d.name} ${d.items.map((i) => i.name).join(" ")}`).includes(w))
+    : find.kind === "todos" || d.kind === find.kind || !d.kind);
+  const groups = [...Object.entries(KINDS), [null, "Qualquer refeição"]].map(([k, l]) => [l, hits.filter((d) => (d.kind ?? null) === k)]).filter(([, d]) => d.length);
+  return groups.map(([l, list]) => `${groups.length > 1 ? `<h2>${l}</h2>` : ""}<ul>${list.map((d) => dishRow(d, edit)).join("")}</ul>`).join("")
+    || `<p class="empty">${words.length ? "Nenhum prato com esse nome ou ingrediente." : "Nenhum prato aqui ainda."}</p>`;
+}
+function dishFinder(kind) {
+  find.kind ??= kind;
+  return `<div class="find"><input type="search" id="dish-q" value="${esc(find.q)}" placeholder="Buscar: cuscuz, ovo, frango…" aria-label="Buscar prato" autocomplete="off">
+    <div class="tabs">${Object.entries(DISH_TABS).map(([k, l]) => `<button data-dish-tab="${k}" aria-pressed="${!find.q.trim() && k === find.kind}">${l}</button>`).join("")}</div></div>
+    <section class="dishes" id="dish-list">${dishList()}</section>`;
+}
+function drawDishes() {
+  $("#dish-list").innerHTML = dishList();
+  sheet.querySelectorAll("[data-dish-tab]").forEach((b) => b.setAttribute("aria-pressed", String(!find.q.trim() && b.dataset.dishTab === find.kind)));
 }
 function openDishes() {
   const top = trail.at(-1)?.open === openDishes ? trail.pop().top : 0; // voltou depois de salvar ou apagar
@@ -267,14 +285,14 @@ function openDishes() {
   draft = null;
   endRecorder();
   recPurpose = "dishes";
-  const groups = [...Object.entries(KINDS), [null, "Qualquer refeição"]].map(([k, l]) => [l, dishes.filter((d) => (d.kind ?? null) === k)]).filter(([, d]) => d.length);
   sheet.innerHTML = `<div class="sheet-head"><h1>Pratos prontos</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
-    <p class="hint tight">A lista é da casa: vale para todos. Ao registrar, cada um escolhe a própria porção.</p>
+    <button class="secondary" id="write" aria-expanded="false">Cadastrar prato novo</button>
+    <div id="create" hidden><p class="hint">A lista é da casa: vale para todos. Ao registrar, cada um escolhe a própria porção.</p>
     <div id="recorder">${recorderHtml()}</div>
     <form id="tell-dishes" class="tell"><label>Ou escreva os pratos<textarea name="text" rows="2" maxlength="3000" placeholder="Ex.: opção de almoço com 100 g de arroz, 100 g de feijão e 100 g de frango assado"></textarea></label>
       <button class="secondary" data-busy="Montando…">Montar com a IA</button></form>
-    <button class="link center-btn" id="new-dish">Montar à mão</button>
-    <section class="dishes">${groups.map(([l, list]) => `<h2>${l}</h2><ul>${list.map((d) => dishRow(d, true)).join("")}</ul>`).join("") || `<p class="empty">Cadastre o que vocês comem sempre, como pão com ovo.</p>`}</section>`;
+    <button class="link center-btn" id="new-dish">Montar à mão</button></div>
+    ${dishFinder("todos")}`;
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = top;
 }
@@ -547,7 +565,7 @@ let recPurpose = "meal"; // "meal": registrar o que comeu; "dishes": cadastrar p
 let rec = null; // { media, stream, chunks, seconds, timer, state }
 const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
 function recorderHtml() {
-  if (!rec) return `<button class="secondary" id="rec-start"><i class="rec-dot"></i>${recPurpose === "dishes" ? "Falar os pratos" : "Gravar o que comi"}</button>`;
+  if (!rec) return `<button class="secondary" id="rec-start"><i class="rec-dot"></i>${recPurpose === "dishes" ? "Falar os pratos" : "Gravar"}</button>`;
   if (rec.state === "sending") return `<p class="rec-box" role="status">Ouvindo a gravação…</p>`;
   const paused = rec.state === "paused";
   return `<div class="rec-box"><p><i class="rec-dot ${paused ? "" : "live"}"></i>${paused ? "Pausado" : "Gravando"}
@@ -1291,7 +1309,14 @@ document.addEventListener("click", async (e) => {
     else if (b.dataset.dish) { leave(); useDish(b.dataset.dish); sheet.scrollTop = 0; }
     else if (b.dataset.dishEdit) { leave(); openDish(dishes.find((d) => d.id === b.dataset.dishEdit)); sheet.scrollTop = 0; }
     else if (b.dataset.portion) setPortion(Number(b.dataset.portion));
-    else if (b.id === "all-dishes") { leave(); openDishes(); }
+    else if (b.id === "all-dishes") { leave(); find = { q: "" }; openDishes(); }
+    else if (b.dataset.dishTab) { find = { q: "", kind: b.dataset.dishTab }; $("#dish-q").value = ""; drawDishes(); }
+    else if (b.id === "write") {
+      const box = $("#tell") ?? $("#create");
+      box.hidden = !box.hidden;
+      b.setAttribute("aria-expanded", String(!box.hidden));
+      if (!box.hidden) $("#tell")?.elements.text.focus();
+    }
     else if (b.id === "new-dish") { leave(); openDish(); sheet.scrollTop = 0; }
     else if (b.id === "to-dish") { keepMeta(); openDish({ kind: draft.kind }, draft.items); }
     else if (b.id === "del-dish") {
@@ -1319,6 +1344,7 @@ document.addEventListener("submit", (e) => {
 document.addEventListener("input", (e) => {
   if (e.target.dataset.f) editItem(e.target);
   if (e.target.form?.id === "profile") previewPlan();
+  if (e.target.id === "dish-q") { find.q = e.target.value; drawDishes(); }
   if (e.target.id === "swap-grams") { swap.grams = e.target.value; $("#swap-list").innerHTML = swapList(); }
 });
 document.addEventListener("change", (e) => {
