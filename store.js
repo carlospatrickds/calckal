@@ -38,7 +38,9 @@ async function supabaseStore() {
       return ok(r);
     },
     deleteFood: async (id) => ok(await db.from("foods").delete().eq("id", id)),
-    dishes: async () => ok(await db.from("dishes").select("id,name,kind,prep,items").order("name")),
+    dishes: async () => ok(await db.from("dishes").select("id,name,kind,prep,items").order("name"))
+      // Ordem numérica: "Opção 2" vem antes de "Opção 10".
+      .sort((a, b) => /^opção \d/i.test(b.name) - /^opção \d/i.test(a.name) || a.name.localeCompare(b.name, "pt-BR", { numeric: true })),
     saveDish: async (d) => {
       const r = await db.from("dishes").upsert({ ...d, updated_at: new Date().toISOString() });
       if (r.error?.code === "23505") throw new Error("Já existe um prato com esse nome.");
@@ -151,12 +153,15 @@ function demoStore() {
         .sort((a, b) => a.eaten_at.localeCompare(b.eaten_at)),
     saveMeal: async ({ items, ...m }) => { meals.a.push({ ...m, id: "n" + ++n, meal_items: items }); },
     deleteMeal: async (id) => { meals.a = meals.a.filter((m) => m.id !== id); },
-    ai: async ({ mode, suggest }) => {
+    ai: async ({ mode, suggest, purpose }) => {
       await sleep();
       if (mode === "week") return {
         summary: "Texto de exemplo: na demonstração, a IA não é consultada.",
         points: ["Aqui aparecem a constância dos registros e a proteína da semana.", "E trocas possíveis com os alimentos da lista da casa."],
       };
+      if (mode === "dishes" || purpose === "dishes") return { transcript: "exemplo", notes: "", dishes: ["Peito", "Coxa"].map((c, n) => ({
+        meal: "almoco", number: n ? 0 : 1, title: `arroz com ${c.toLowerCase()} (exemplo)`, prep: "Na demonstração, a IA não é consultada.",
+        items: ["Arroz", c].map((name) => { const f = foods.find((x) => x.name.startsWith(name)); return { ...item(name, 100), name: f.name, food: f.name, portion: "", confidence: "alta" }; }) })) };
       if (mode === "ask") return { answer: "Resposta de exemplo: na demonstração, a IA não é consultada. No app, ela monta a refeição com a sua meta, o que você comeu hoje e a despensa.",
         options: [{ meal: "jantar", title: "Cuscuz com ovo (exemplo)", tip: "Cozinhe o ovo enquanto o cuscuz fica no vapor.",
           items: [{ food: "Cuscuz de milho cozido", grams: 150 }, { food: "Ovo de galinha cozido", grams: 100 }, { food: "Cenoura cozida", grams: 80 }] }] };

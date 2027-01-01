@@ -222,6 +222,7 @@ function openStart(kind = null) {
   startKind = kind;
   draft = null;
   endRecorder();
+  recPurpose = "meal";
   sheet.innerHTML = `<div class="sheet-head"><h1>${kind ? `Registrar ${KINDS[kind].toLowerCase()}` : "Registrar refeição"}</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
     ${dishPicker(kind ?? guessKind())}
     <label class="photo small"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
@@ -249,12 +250,76 @@ function dishPicker(kind) {
 function openDishes() {
   draft = null;
   endRecorder();
+  recPurpose = "dishes";
   const groups = [...Object.entries(KINDS), [null, "Qualquer refeição"]].map(([k, l]) => [l, dishes.filter((d) => (d.kind ?? null) === k)]).filter(([, d]) => d.length);
   sheet.innerHTML = `<div class="sheet-head"><h1>Pratos prontos</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
     <p class="hint tight">A lista é da casa: vale para todos. Ao registrar, cada um escolhe a própria porção.</p>
-    <button class="primary" id="new-dish">Novo prato</button>
+    <div id="recorder">${recorderHtml()}</div>
+    <form id="tell-dishes" class="tell"><label>Ou escreva os pratos<textarea name="text" rows="2" maxlength="3000" placeholder="Ex.: opção de almoço com 100 g de arroz, 100 g de feijão e 100 g de frango assado"></textarea></label>
+      <button class="secondary" data-busy="Montando…">Montar com a IA</button></form>
+    <button class="link center-btn" id="new-dish">Montar à mão</button>
     <section class="dishes">${groups.map(([l, list]) => `<h2>${l}</h2><ul>${list.map((d) => dishRow(d, true)).join("")}</ul>`).join("") || `<p class="empty">Cadastre o que vocês comem sempre, como pão com ovo.</p>`}</section>`;
   if (!sheet.open) sheet.showModal();
+}
+/** Próximo número livre de "Opção N" naquela refeição. */
+function optionNumber(kind, wanted = 0, taken = []) {
+  const used = new Set([...taken, ...dishes.filter((d) => (d.kind ?? null) === kind).map((d) => Number(/^opção (\d+)/i.exec(d.name)?.[1]))]);
+  if (wanted > 0 && !used.has(wanted)) return wanted;
+  let n = 1;
+  while (used.has(n)) n += 1;
+  return n;
+}
+const dishLines = () => dishes.map((d) => `${d.name} (${KINDS[d.kind] ?? "qualquer"}): ${d.items.map((i) => `${i.name} ${nf(i.grams)} g`).join(", ")}`);
+const dishRequest = () => ({ foods: foods.map((f) => f.name), dishes: dishLines() });
+async function tellDishes(f) {
+  const text = f.elements.text.value.trim();
+  if (text.length < 3) return toast("Conte quais pratos quer criar.");
+  await busy($("button", f), async () => {
+    const r = await store.ai({ mode: "dishes", text, ...dishRequest() });
+    if (f.isConnected) reviewDishes(r);
+  });
+}
+/** Mostra os pratos montados pela IA; nada é gravado antes de a pessoa confirmar. */
+function reviewDishes({ dishes: made, notes, transcript }) {
+  if (!made.length) throw new Error("Não entendi quais pratos criar. Diga a refeição, os alimentos e as quantidades.");
+  const taken = {};
+  const rows = made.map((d) => {
+    const number = optionNumber(d.meal, d.number, taken[d.meal] ??= []);
+    taken[d.meal].push(number);
+    const items = fromTable(d.items).map(({ name, grams, ...i }) => ({ name, grams, ...Object.fromEntries(MACROS.map((m) => [m, i[m]])) }));
+    return { name: `Opção ${number}: ${d.title}`, kind: d.meal, prep: d.prep, items };
+  });
+  sheet.innerHTML = `<form id="dishes-review"><div class="sheet-head"><h1>${rows.length === 1 ? "Confira o prato" : `Confira os ${rows.length} pratos`}</h1>
+      <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    ${transcript ? `<p class="hint tight">Você disse: “${esc(transcript)}”</p>` : ""}${notes ? `<p class="alert">${esc(notes)}</p>` : ""}
+    ${rows.map((d, n) => `<section class="option"><label class="check"><input type="checkbox" name="on" value="${n}" checked>
+      <span><b>${esc(d.name)}</b>${cannotHtml(dishText(d))}<small>${KINDS[d.kind] ?? "Qualquer refeição"}</small></span></label>
+      <ul class="list">${d.items.map((i) => `<li><span>${esc(i.name)}, ${nf(i.grams)} g</span><b>${nf(i.kcal)}</b></li>`).join("")}
+        <li><b>Total</b><b>${nf(sum(d.items, "kcal"))} kcal</b></li></ul></section>`).join("")}
+    <p class="hint">Depois de salvar, dá para mudar qualquer um em Editar.</p>
+    <button class="primary">Salvar</button></form>`;
+  $("#dishes-review").rows = rows;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
+async function saveDishes(f) {
+  const rows = [...f.querySelectorAll("[name=on]:checked")].map((c) => f.rows[c.value]);
+  if (!rows.length) return toast("Marque pelo menos um prato.");
+  await busy($(".primary", f), async () => {
+    try { for (const row of rows) await store.saveDish(row); } finally { dishes = await store.dishes(); }
+    openDishes();
+    toast(rows.length === 1 ? "Prato salvo." : `${rows.length} pratos salvos.`);
+  });
+}
+/** Guarda uma sugestão da IA como opção da casa. */
+async function keepOption(b) {
+  const o = proposals[b.dataset.keep];
+  await busy(b, async () => {
+    const name = `Opção ${optionNumber(o.meal)}: ${o.title}`.slice(0, 80);
+    await store.saveDish({ name, kind: o.meal, prep: o.tip, items: o.items.map(({ food, ...i }) => ({ ...i, name: food.name })) });
+    dishes = await store.dishes();
+    toast(`Guardado em ${KINDS[o.meal]} como “${name}”.`);
+  });
 }
 /* Porção de cada pessoa para cada prato, lembrada neste aparelho. */
 const portionKey = (id) => `portion:${me}:${id}`;
@@ -354,7 +419,8 @@ function proposalHtml(o, showKind) {
     <h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
     <p>${o.items.map((i) => `${nf(i.grams)} g de ${esc(i.food.name)}`).join(", ")}. ${nf(sum(o.items, "protein_g"))} g de proteína.</p>
     ${missing.length ? `<p class="missing">Não está na despensa: ${esc(missing.join(", "))}.</p>` : ""}
-    <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar quando comer</button></section>`;
+    <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar quando comer</button>
+    <button type="button" class="link center-btn" data-keep="${n}">Guardar como opção</button></section>`;
 }
 const isSafeOption = (o) => safeForMe([o.title, o.tip, ...o.items.map((i) => i.food)].join(" | "));
 const fitOption = (o, budget) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget) });
@@ -397,7 +463,7 @@ async function tellMeal(f) {
 }
 /* ---------- perguntas ---------- */
 let chat = []; // { q, a, options }; fica só na memória, não é salvo
-const EXAMPLES = ["Monte um café da manhã com o que temos em casa", "O que posso jantar hoje?", "Posso trocar o pão por tapioca?"];
+const EXAMPLES = ["Monte um café da manhã com o que temos em casa", "O que posso jantar hoje?", "Crie uma opção de jantar com cuscuz e frango"];
 function openAsk() {
   proposals = [];
   sheet.innerHTML = `<div class="sheet-head"><h1>Pedir à IA</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
@@ -432,6 +498,13 @@ async function askContext() {
 async function askAI(f) {
   const question = f.question.value.trim(), asker = me;
   if (question.length < 3) return toast("Escreva sua pergunta.");
+  // "Crie/cadastre uma opção..." vai direto para o cadastro de pratos.
+  if (/\b(cri[ae]r?|cadastr\w*|adicion\w*)\b.*\b(opç(ão|ões)|opc(ao|oes)|pratos?)\b/i.test(question)) {
+    return busy($(".primary", f), async () => {
+      const r = await store.ai({ mode: "dishes", text: question, ...dishRequest() });
+      if (f.isConnected) reviewDishes(r);
+    });
+  }
   await busy($(".primary", f), async () => {
     const { today, context } = await askContext();
     // A despensa é a regra; fora dela, só se a pessoa falar em comprar ou se houver pouca coisa em casa.
@@ -452,10 +525,11 @@ async function askAI(f) {
 
 /* ---------- gravador ---------- */
 const MAX_SECONDS = 120;
+let recPurpose = "meal"; // "meal": registrar o que comeu; "dishes": cadastrar pratos
 let rec = null; // { media, stream, chunks, seconds, timer, state }
 const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
 function recorderHtml() {
-  if (!rec) return `<button class="secondary" id="rec-start"><i class="rec-dot"></i>Gravar o que comi</button>`;
+  if (!rec) return `<button class="secondary" id="rec-start"><i class="rec-dot"></i>${recPurpose === "dishes" ? "Falar os pratos" : "Gravar o que comi"}</button>`;
   if (rec.state === "sending") return `<p class="rec-box" role="status">Ouvindo a gravação…</p>`;
   const paused = rec.state === "paused";
   return `<div class="rec-box"><p><i class="rec-dot ${paused ? "" : "live"}"></i>${paused ? "Pausado" : "Gravando"}
@@ -519,9 +593,16 @@ async function finishRecorder() {
       reader.onerror = () => fail(new Error("Não consegui ler a gravação."));
       reader.readAsDataURL(new Blob(chunks, { type }));
     });
-    const r = await store.ai({ mode: "audio", audio, foods: foods.map((f) => f.name) });
+    const forDishes = recPurpose === "dishes";
+    const r = await store.ai({ mode: "audio", audio, ...(forDishes ? { purpose: "dishes", ...dishRequest() } : { foods: foods.map((f) => f.name) }) });
     if (rec !== mine) return; // a pessoa fechou ou descartou
     rec = null;
+    if (forDishes) {
+      if (r.dishes.length) return reviewDishes(r);
+      drawRecorder();
+      $("#tell-dishes").elements.text.value = r.transcript;
+      return toast("Não identifiquei os pratos. Ajuste o texto e toque em Montar com a IA.");
+    }
     if (!r.items.length) {
       drawRecorder();
       $("#tell").elements.text.value = r.transcript;
@@ -1162,6 +1243,7 @@ document.addEventListener("click", async (e) => {
     else if (b.dataset.auth) { authMode = b.dataset.auth; drawAuth(); }
     else if (b.hasAttribute("data-close")) sheet.close();
     else if (b.id === "manual") openReview("manual", [blank()]);
+    else if (b.dataset.keep) await keepOption(b);
     else if (b.dataset.dish) useDish(b.dataset.dish);
     else if (b.dataset.dishEdit) openDish(dishes.find((d) => d.id === b.dataset.dishEdit));
     else if (b.dataset.portion) setPortion(Number(b.dataset.portion));
@@ -1185,7 +1267,7 @@ document.addEventListener("click", async (e) => {
   } catch (err) { toast(err.message); }
 });
 document.addEventListener("submit", (e) => {
-  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, tell: tellMeal, "ask-form": askAI, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
+  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, tell: tellMeal, "ask-form": askAI, "tell-dishes": tellDishes, "dishes-review": saveDishes, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
   if (!run) return;
   e.preventDefault();
   run(e.target);

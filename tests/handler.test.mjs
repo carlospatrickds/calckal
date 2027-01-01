@@ -123,3 +123,16 @@ test("pergunta: devolve a resposta e recusa pedido vazio", async () => {
   assert.deepEqual([out.answer, out.options[0].items.length], ["Pode sim.", 2]);
   assert.equal((await post({ mode: "ask" })).status, 400);
 });
+
+test("pratos: cria vários de uma vez, por texto ou voz, com a lista do que já existe", async () => {
+  const calls = [];
+  const good = { meal: "almoco", number: 2, title: "frango com batata", prep: "", items: [{ ...food, food: "Arroz branco cozido" }] };
+  const openai = async (b) => { calls.push(b); return answer({ notes: "", dishes: [good, { ...good, meal: "qualquer", number: 0 }, { ...good, items: [] }] }); };
+  const { post } = setup({ openai, transcribe: async () => Response.json({ text: "crie a opção 2" }) });
+  const r = await (await post({ mode: "dishes", text: "opção 2...", foods: ["Arroz branco cozido"], dishes: ["Opção 1: x"] })).json();
+  assert.deepEqual(r.dishes.map((d) => [d.meal, d.number, d.items[0].food]), [["almoco", 2, "Arroz branco cozido"], [null, 0, "Arroz branco cozido"]]);
+  assert.match(calls[0].input[0].content[0].text, /Opção 1: x/);
+  const WEBM = "data:audio/webm;base64," + Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Array(40).fill(1)]).toString("base64");
+  const v = await (await post({ mode: "audio", purpose: "dishes", audio: WEBM })).json();
+  assert.deepEqual([v.transcript, v.dishes.length], ["crie a opção 2", 2]);
+});
