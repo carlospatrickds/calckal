@@ -177,7 +177,7 @@ function restHtml(meals, target) {
   if (!kinds.length) return past + undo;
   return `${past}<section class="card rest"><h2>Para o resto do dia</h2><ul>${kinds.map((k) =>
     `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><b>cerca de ${nf(rest[k])} kcal</b>
-      <button class="link" data-skip="${k}">Não vou comer</button></li>`).join("")}</ul>
+      <span class="acts"><button class="link" data-skip="${k}">Não vou comer</button><button class="link" data-log="${k}">Registrar</button></span></li>`).join("")}</ul>
     ${kinds.some((k) => rest[k] > 1000) ? `<p class="hint tight">Se for muito de uma vez, divida em mais refeições.</p>` : ""}
     <button class="secondary" id="suggest-day">Sugerir refeições</button>${undo}</section>`;
 }

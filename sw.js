@@ -1,5 +1,5 @@
 // Guarda só a casca do app. Dados e chamadas ao Supabase nunca entram no cache.
-const CACHE = "deficit-v32";
+const CACHE = "deficit-v33";
 const SHELL = ["./", "styles.css", "app.js", "calc.js", "allergy.js", "pantry-file.js", "store.js", "config.js", "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
