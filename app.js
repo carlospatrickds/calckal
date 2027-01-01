@@ -192,7 +192,7 @@ async function viewDay() {
       <button class="icon" data-day="1" aria-label="Próximo dia" ${isToday ? "disabled" : ""}>›</button>
     </header>
     ${mine && isToday ? `<button class="primary ask-btn" id="ask">Pedir uma ideia à IA</button>
-      <button class="secondary ask-btn" id="pantry">${pantryLabel()}</button>` : ""}
+      <div class="two ask-btn"><button class="secondary" id="all-dishes">Pratos prontos</button><button class="secondary" id="pantry">${pantry.length ? "Despensa" : "Encher despensa"}</button></div>` : ""}
     ${planHtml(r)}
     ${plate(meals, r?.target)}
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
@@ -770,7 +770,6 @@ async function saveWeight(f) {
 }
 
 /* ---------- trocas e alimentos ---------- */
-const pantryLabel = () => (pantry.length ? `Despensa (${pantry.length} ${pantry.length === 1 ? "item" : "itens"})` : "Preencher a despensa");
 const atHome = (foodId) => pantry.some((p) => p.food_id === foodId);
 const foodOptions = (cur) => Object.entries(GROUPS).map(([g, label]) => {
   const list = foods.filter((f) => f.groups[0] === g);
