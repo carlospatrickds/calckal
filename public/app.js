@@ -1,4 +1,4 @@
-import { ACTIVITY, calculate } from "./calc.js";
+import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, portion, summarize } from "./calc.js";
 import { createStore, dayKey, isDemo } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -9,7 +9,9 @@ const KINDS = { cafe: "Café da manhã", almoco: "Almoço", lanche: "Lanche", ja
 const sum = (items, k) => items.reduce((t, i) => t + Number(i[k] || 0), 0);
 
 const main = $("main");
-let store, user = null, tab = "hoje", day = new Date(), profile = null, weights = [], draft = null, drawId = 0;
+let store, me = null, who = null, tab = "hoje", day = new Date(), draft = null, drawId = 0;
+let members = [], foods = [], people = {}; // people: { [id]: { profile, weights } }
+let swap = { id: null, grams: 100 }, insight = null;
 
 /* ---------- utilidades ---------- */
 function toast(msg) {
@@ -38,8 +40,7 @@ const guessKind = (h = new Date().getHours()) => (h < 10 ? "cafe" : h < 15 ? "al
 let authMode = "entrar";
 function drawAuth() {
   const text = {
-    entrar: ["Entrar", "Entrar"], criar: ["Criar conta", "Criar conta"],
-    recuperar: ["Recuperar senha", "Enviar link"], nova: ["Nova senha", "Salvar senha"],
+    entrar: ["Entrar", "Entrar"], recuperar: ["Recuperar senha", "Enviar link"], nova: ["Nova senha", "Salvar senha"],
   }[authMode];
   document.body.classList.add("out");
   main.innerHTML = `<form class="auth" id="auth">
@@ -47,22 +48,16 @@ function drawAuth() {
     ${authMode !== "nova" ? `<label>E-mail<input name="email" type="email" autocomplete="email" required></label>` : ""}
     ${authMode !== "recuperar" ? `<label>Senha<input name="password" type="password" minlength="8" required
       autocomplete="${authMode === "entrar" ? "current-password" : "new-password"}"></label>` : ""}
-    ${authMode === "criar" ? `<p class="hint">Este app é para maiores de 18 anos.</p>` : ""}
     <button class="primary" data-busy="Aguarde…">${text[1]}</button>
     ${authMode === "entrar"
-      ? `<button type="button" class="link" data-auth="criar">Criar conta</button>
-         <button type="button" class="link" data-auth="recuperar">Esqueci a senha</button>`
-      : authMode !== "nova" ? `<button type="button" class="link" data-auth="entrar">Já tenho conta</button>` : ""}
+      ? `<button type="button" class="link" data-auth="recuperar">Esqueci a senha</button>`
+      : authMode !== "nova" ? `<button type="button" class="link" data-auth="entrar">Voltar</button>` : ""}
   </form>`;
 }
 async function submitAuth(f) {
   const { email, password } = Object.fromEntries(new FormData(f));
   await busy($(".primary", f), async () => {
     if (authMode === "entrar") await store.signIn(email, password);
-    if (authMode === "criar") {
-      const { session } = await store.signUp(email, password);
-      if (!session) { authMode = "entrar"; drawAuth(); toast("Enviamos um link para confirmar seu e-mail."); }
-    }
     if (authMode === "recuperar") {
       await store.resetPassword(email);
       authMode = "entrar"; drawAuth();
@@ -76,20 +71,38 @@ async function submitAuth(f) {
 }
 
 /* ---------- carga e navegação ---------- */
+async function loadPerson(id) {
+  const [profile, weights] = await Promise.all([store.profile(id), store.weights(id)]);
+  people[id] = { profile, weights };
+}
 async function load() {
+  members = await store.members();
+  if (!members.some((m) => m.user_id === me)) {
+    document.body.classList.add("out");
+    main.innerHTML = `<div class="empty"><p>Sua conta ainda não foi liberada para esta casa.</p>
+      <button class="secondary" id="out">Sair</button></div>`;
+    return;
+  }
   document.body.classList.remove("out");
-  [profile, weights] = await Promise.all([store.profile(), store.weights()]);
-  if (!profile || !weights.length) tab = "perfil";
+  members.sort((a, b) => (b.user_id === me) - (a.user_id === me));
+  who = me;
+  [foods] = await Promise.all([store.foods(), ...members.map((m) => loadPerson(m.user_id))]);
+  if (!people[me].profile || !people[me].weights.length) tab = "perfil";
   await draw();
 }
 async function draw() {
   const id = ++drawId;
   document.querySelectorAll("nav [data-tab]").forEach((b) =>
     b.toggleAttribute("aria-current", b.dataset.tab === tab));
-  const html = await { hoje: viewDay, peso: viewWeight, perfil: viewProfile }[tab]();
+  const html = await { hoje: viewDay, evolucao: viewProgress, trocas: viewSwaps, perfil: viewProfile }[tab]();
   if (id === drawId) main.innerHTML = html;
 }
-const result = () => (profile && weights.length ? calculate(profile, weights.at(-1).weight_kg) : null);
+const result = (id) => {
+  const { profile, weights } = people[id];
+  return profile && weights.length ? calculate(profile, weights.at(-1).weight_kg) : null;
+};
+const switcher = () => (members.length < 2 ? "" : `<div class="who" role="group" aria-label="De quem são os dados">${members.map((m) =>
+  `<button data-who="${esc(m.user_id)}" aria-pressed="${m.user_id === who}">${esc(m.name)}</button>`).join("")}</div>`);
 const alertsHtml = (r) => (r?.alerts ?? []).map((a) => `<p class="alert">${esc(a)}</p>`).join("");
 
 /* ---------- hoje ---------- */
@@ -117,26 +130,26 @@ function plate(meals, target) {
   ${target && total ? `<p class="status">${diff >= 0 ? `${nf(diff)} kcal até a estimativa do dia` : `${nf(-diff)} kcal acima da estimativa. Um dia isolado muda pouco.`}</p>` : ""}`;
 }
 async function viewDay() {
-  const meals = await store.meals(atMidnight(day), atMidnight(day, 1));
-  const r = result();
+  const meals = await store.meals(who, atMidnight(day), atMidnight(day, 1));
+  const r = result(who), mine = who === me;
   const items = meals.flatMap((m) => m.meal_items);
   const isToday = dayKey(day) === dayKey();
   const label = isToday ? "Hoje" : day.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" });
-  return `<header class="day">
+  return `${switcher()}<header class="day">
       <button class="icon" data-day="-1" aria-label="Dia anterior">‹</button><h1>${label}</h1>
       <button class="icon" data-day="1" aria-label="Próximo dia" ${isToday ? "disabled" : ""}>›</button>
     </header>
     ${plate(meals, r?.target)}
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
       .map(([k, l]) => `<div><dt>${l}</dt><dd>${nf(sum(items, k))} g</dd></div>`).join("")}</dl>
-    ${alertsHtml(r)}
+    ${mine ? alertsHtml(r) : ""}
     ${meals.length ? `<ul class="meals">${meals.map((m) => `<li>
         <i class="dot ${m.kind}"></i>
         <div><h2>${KINDS[m.kind]} <time>${new Date(m.eaten_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</time></h2>
         <p>${m.meal_items.map((i) => esc(i.name)).join(", ")}</p></div>
         <b>${nf(sum(m.meal_items, "kcal"))}</b>
-        <button class="icon" data-del="${esc(m.id)}" aria-label="Apagar ${KINDS[m.kind]}">×</button></li>`).join("")}</ul>`
-      : `<p class="empty">Nenhuma refeição neste dia. Toque em Registrar para começar.</p>`}`;
+        ${mine ? `<button class="icon" data-del="${esc(m.id)}" aria-label="Apagar ${KINDS[m.kind]}">×</button>` : ""}</li>`).join("")}</ul>`
+      : `<p class="empty">Nenhuma refeição neste dia.${mine ? " Toque em Registrar para começar." : ""}</p>`}`;
 }
 
 /* ---------- registrar ---------- */
@@ -151,12 +164,12 @@ function openStart() {
       Evite fotos com rostos ou documentos.</p>`;
   if (!sheet.open) sheet.showModal();
 }
-async function shrink(file) {
+async function shrink(file, max = 1024) {
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); } catch {
     throw new Error("Não consegui abrir essa imagem. Tente uma foto em JPEG ou PNG.");
   }
-  const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * k);
   c.height = Math.round(bmp.height * k);
@@ -175,7 +188,7 @@ async function analyze(file) {
     if (!current()) return;
     sheet.innerHTML = `<div class="sheet-head"><h1>Analisando a foto…</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
       <img class="shot" alt="Foto enviada" src="${image}"><p class="hint" role="status">Costuma levar alguns segundos.</p>`;
-    const r = await store.analyze(image);
+    const r = await store.ai({ mode: "meal", image });
     if (!current()) return;
     if (!r.items.length) { toast("Não encontrei comida nessa foto. Você pode digitar os alimentos."); return openReview("manual", [blank()]); }
     openReview("foto", r.items, r.notes);
@@ -186,7 +199,7 @@ async function analyze(file) {
   }
 }
 const blank = () => ({ name: "", grams: "", kcal: "", protein_g: 0, carbs_g: 0, fat_g: 0 });
-const MACROS = ["kcal", "protein_g", "carbs_g", "fat_g"];
+const foodByName = (name) => foods.find((f) => f.name.toLowerCase() === String(name).trim().toLowerCase());
 /** Guarda os valores por grama, para recalcular quando a porção muda. */
 function setRate(i) {
   const g = num(i.grams);
@@ -208,27 +221,55 @@ function drawReview() {
       `<option value="${k}" ${k === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label>Quando<input type="datetime-local" name="when" value="${d.when}" max="${localInput(new Date(Date.now() + 6e4))}"></label></div>
     <ol class="items">${d.items.map((i, n) => `<li data-n="${n}">
-      <label class="wide">Alimento<input data-f="name" maxlength="120" value="${esc(i.name)}"></label>
+      <label class="wide">Alimento<input data-f="name" maxlength="120" list="foods" autocomplete="off" value="${esc(i.name)}"></label>
       <label>Gramas<input data-f="grams" inputmode="decimal" value="${esc(i.grams)}"></label>
       <label>kcal<input data-f="kcal" inputmode="decimal" value="${esc(i.kcal)}"></label>
       <button type="button" class="icon" data-remove="${n}" aria-label="Remover item ${n + 1}">×</button>
       ${i.confidence ? `<small class="wide ${i.confidence === "baixa" ? "low" : ""}">${esc(i.portion)} · confiança ${{ baixa: "baixa, confira", media: "média", alta: "alta" }[i.confidence]}</small>` : ""}
+      <div class="wide swap" data-swap="${n}">${swapSelect(i, n)}</div>
     </li>`).join("")}</ol>
+    <datalist id="foods">${foods.map((f) => `<option value="${esc(f.name)}"></option>`).join("")}</datalist>
     <button type="button" class="link" id="add">+ Adicionar alimento</button>
     <div class="save"><p>Total <b id="total"></b></p><button class="primary">Salvar refeição</button></div></form>`;
   drawTotal();
 }
+/** Trocas de mesmo valor calórico para um item que está na lista da casa. */
+function swapSelect(i, n) {
+  const f = foodByName(i.name), g = num(i.grams);
+  const list = f && g > 0 ? equivalents(f, g, foods) : [];
+  return list.length ? `<select data-use="${n}" aria-label="Trocar item ${n + 1}"><option value="">Trocar por…</option>${list.map((e) =>
+    `<option value="${esc(e.food.id)}">${nf(e.grams)} g de ${esc(e.food.name)}${e.lessProtein ? " (menos proteína)" : ""}</option>`).join("")}</select>` : "";
+}
+function useSwap(select) {
+  const i = draft.items[select.dataset.use];
+  const e = equivalents(foodByName(i.name), num(i.grams), foods).find((x) => x.food.id === select.value);
+  if (!e) return;
+  Object.assign(i, { name: e.food.name, grams: e.grams, ...portion(e.food, e.grams), confidence: null });
+  setRate(i);
+  keepMeta();
+  drawReview();
+}
+const keepMeta = () => { const f = $("#review"); draft.kind = f.kind.value; draft.when = f.when.value; };
 const drawTotal = () => { $("#total").textContent = `${nf(draft.items.reduce((t, i) => t + (num(i.kcal) || 0), 0))} kcal`; };
 function editItem(input) {
   const li = input.closest("li");
   const i = draft.items[li.dataset.n];
   const f = input.dataset.f;
   i[f] = input.value;
+  const known = f === "name" && foodByName(i.name);
+  if (known) {
+    const g = num(i.grams) > 0 ? num(i.grams) : Number(known.unit_grams) || 100;
+    Object.assign(i, { grams: g, ...portion(known, g) });
+    setRate(i);
+    $("[data-f=grams]", li).value = g;
+    $("[data-f=kcal]", li).value = i.kcal;
+  }
   if (f === "grams" && i.rate && num(i.grams) > 0) {
     MACROS.forEach((k) => { i[k] = Math.round(i.rate[k] * num(i.grams) * 10) / 10; });
     $("[data-f=kcal]", li).value = i.kcal;
   }
   if (f === "kcal") setRate(i);
+  $("[data-swap]", li).innerHTML = swapSelect(i, Number(li.dataset.n));
   drawTotal();
 }
 async function saveReview(form) {
@@ -250,14 +291,14 @@ async function saveReview(form) {
       items: items.map(({ raw, ...i }) => i),
     });
     sheet.close();
-    day = when; tab = "hoje";
+    day = when; tab = "hoje"; who = me; insight = null;
     await draw();
     toast("Refeição salva.");
   });
 }
 
-/* ---------- peso ---------- */
-function chart() {
+/* ---------- evolução ---------- */
+function chart(weights) {
   if (weights.length < 2) return `<p class="empty">Com duas pesagens, a evolução aparece aqui.</p>`;
   const xs = weights.map((w) => Date.parse(w.measured_on)), ys = weights.map((w) => Number(w.weight_kg));
   const lo = Math.floor(Math.min(...ys) - 0.5), hi = Math.ceil(Math.max(...ys) + 0.5);
@@ -270,30 +311,145 @@ function chart() {
     ${xs.map((x, i) => `<circle cx="${X(x)}" cy="${Y(ys[i])}" r="${i === xs.length - 1 ? 5 : 3}"/>`).join("")}
     <text x="34" y="152">${fmt(weights[0].measured_on)}</text><text x="310" y="152" text-anchor="end">${fmt(weights.at(-1).measured_on)}</text></svg>`;
 }
-async function viewWeight() {
-  return `<header><h1>Peso</h1></header>${chart()}
-    <form id="weight" class="card"><div class="two">
-      <label>Peso (kg)<input name="kg" inputmode="decimal" required placeholder="72,5"></label>
+async function week(id) {
+  const meals = await store.meals(id, atMidnight(new Date(), -6), atMidnight(new Date(), 1));
+  const target = result(id)?.target ?? null;
+  const days = Array.from({ length: 7 }, (_, i) => dayKey(atMidnight(new Date(), i - 6)))
+    .map((key) => ({ key, meals: meals.filter((m) => dayKey(new Date(m.eaten_at)) === key) }));
+  // Hoje aparece no gráfico, mas fica fora das médias: o dia ainda não acabou.
+  return { target, ...summarize(days.slice(0, -1), target), rows: summarize(days, target).rows };
+}
+async function viewProgress() {
+  const w = await week(who), mine = who === me, { weights } = people[who];
+  const top = Math.max(w.target ?? 0, ...w.rows.map((r) => r.kcal), 1);
+  return `${switcher()}<header><h1>Últimos 7 dias</h1></header>
+    <div class="bars" role="img" aria-label="${w.rows.map((r) => `${r.key.slice(8)}: ${r.logged ? nf(r.kcal) + " kcal" : "sem registro"}`).join("; ")}">
+      ${w.target ? `<i style="bottom:${(w.target / top) * 100}%"><span>meta ${nf(w.target)}</span></i>` : ""}
+      ${w.rows.map((r) => `<div><b style="height:${(r.kcal / top) * 100}%"></b></div>`).join("")}</div>
+    <div class="bar-labels" aria-hidden="true">${w.rows.map((r) => `<span>${new Date(r.key + "T12:00").toLocaleDateString("pt-BR", { weekday: "short" }).slice(0, 3)}<br>${r.logged ? nf(r.kcal) : "–"}</span>`).join("")}</div>
+    <dl class="figures"><div><dt>Média por dia</dt><dd>${w.logged ? nf(w.kcal) : "—"}</dd></div>
+      <div><dt>Proteína média</dt><dd>${w.logged ? nf(w.protein_g) + " g" : "—"}</dd></div>
+      <div class="goal"><dt>Perto da meta</dt><dd>${w.near === null ? "—" : `${w.near} de ${w.logged}`}</dd></div></dl>
+    <p class="hint">As médias contam só os dias completos com registro, sem hoje. "Perto da meta" é até 10% para mais ou para menos.</p>
+    ${!mine ? "" : insight ? `<section class="card read"><h2>Leitura da semana</h2><p>${esc(insight.summary)}</p>
+        <ul>${insight.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
+        <p class="hint">Texto gerado por IA a partir dos números acima. Pode errar e não substitui um profissional.</p></section>`
+      : w.logged ? `<button class="secondary" id="insight" data-busy="Lendo a semana…">Ler minha semana com IA</button>` : ""}
+    <header class="next"><h1>Peso</h1></header>${chart(weights)}
+    ${mine ? `<form id="weight" class="card"><div class="two">
+      <label>Peso (kg)<input name="kg" inputmode="decimal" required></label>
       <label>Data<input name="on" type="date" value="${dayKey()}" max="${dayKey()}" required></label></div>
-      <button class="primary">Salvar pesagem</button></form>
+      <button class="primary">Salvar pesagem</button></form>` : ""}
     <p class="hint">O peso oscila de um dia para o outro por água, sal e intestino. Olhe a linha ao longo das semanas.</p>
-    <ul class="list">${weights.slice(-10).reverse().map((w) => `<li><span>${new Date(w.measured_on + "T12:00").toLocaleDateString("pt-BR")}</span><b>${nf(w.weight_kg, 1)} kg</b></li>`).join("")}</ul>`;
+    <ul class="list">${weights.slice(-6).reverse().map((x) => `<li><span>${new Date(x.measured_on + "T12:00").toLocaleDateString("pt-BR")}</span><b>${nf(x.weight_kg, 1)} kg</b></li>`).join("")}</ul>`;
+}
+async function readWeek(btn) {
+  await busy(btn, async () => {
+    const { rows, ...w } = await week(me);
+    // Só números e nomes de alimentos: nada que identifique a pessoa.
+    insight = await store.ai({ mode: "week", week: {
+      ...w, days: rows.slice(0, -1).filter((r) => r.logged).map(({ kcal, protein_g }) => ({ kcal, protein_g })),
+      foods: foods.filter((f) => !f.groups.includes("outro")).slice(0, 80).map((f) => f.name),
+    } });
+    if (tab === "evolucao" && who === me) await draw();
+  });
 }
 async function saveWeight(f) {
   const kg = num(f.kg.value);
   if (!(kg >= 30 && kg <= 350)) return toast("Informe um peso entre 30 e 350 kg.");
   await busy($(".primary", f), async () => {
     await store.saveWeight({ measured_on: f.on.value, weight_kg: kg });
-    weights = await store.weights();
+    await loadPerson(me);
     await draw();
     toast("Pesagem salva.");
   });
 }
 
+/* ---------- trocas e alimentos ---------- */
+const foodOptions = (cur) => Object.entries(GROUPS).map(([g, label]) => {
+  const list = foods.filter((f) => f.groups[0] === g);
+  return list.length ? `<optgroup label="${label}">${list.map((f) => `<option value="${esc(f.id)}" ${f.id === cur ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</optgroup>` : "";
+}).join("");
+function swapList() {
+  const f = foods.find((x) => x.id === swap.id), g = num(swap.grams);
+  if (!f || !(g > 0)) return `<p class="empty">Informe a quantidade em gramas.</p>`;
+  const p = portion(f, g), list = equivalents(f, g, foods);
+  const unit = (x, grams) => (x.unit_grams ? ` (${nf(grams / x.unit_grams, 1)} ${esc(x.unit_label)})` : "");
+  return `<p class="status">${nf(g)} g${unit(f, g)}: <b>${nf(p.kcal)} kcal</b> e ${nf(p.protein_g)} g de proteína</p>
+    ${list.length ? `<ul class="list swaps">${list.map((e) => `<li><span>${esc(e.food.name)}${e.lessProtein ? `<small>${nf(e.lessProtein)} g a menos de proteína</small>` : ""}</span>
+      <b>${nf(e.grams)} g<small>${unit(e.food, e.grams).replace(/[()]/g, "")}</small></b></li>`).join("")}</ul>` : `<p class="empty">Não há troca cadastrada para este alimento.</p>`}
+    <p class="hint">Mesmas calorias, com o alimento pronto para comer. Fonte de ${esc(f.name)}: ${esc(f.source)}.</p>`;
+}
+async function viewSwaps() {
+  if (!foods.some((f) => f.id === swap.id)) swap.id = (foodByName("Arroz branco cozido") ?? foods[0])?.id ?? null;
+  return `<header><h1>Trocas</h1></header>
+    <div class="card two meta rev"><label>Alimento<select id="swap-food">${foodOptions(swap.id)}</select></label>
+      <label>Gramas<input id="swap-grams" inputmode="decimal" value="${esc(swap.grams)}"></label></div>
+    <div id="swap-list">${swapList()}</div>
+    <button class="secondary" data-food="">Cadastrar alimento</button>
+    ${swap.id ? `<button class="link center-btn" data-food="${esc(swap.id)}">Editar o alimento escolhido</button>` : ""}`;
+}
+let editing = null;
+function openFood(f) {
+  editing = f;
+  const v = (k) => esc(f?.[k] ?? "");
+  sheet.innerHTML = `<form id="food" novalidate><div class="sheet-head"><h1>${f?.id ? "Editar alimento" : "Novo alimento"}</h1>
+      <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    ${f?.id ? "" : `<label class="photo small"><input type="file" id="label-photo" accept="image/*"><strong>Ler a foto do rótulo</strong><span>A IA preenche e você confere</span></label>`}
+    <label>Nome<input name="name" maxlength="120" value="${v("name")}"></label>
+    <label>Grupo de troca<select name="group">${Object.entries(GROUPS).map(([k, l]) => `<option value="${k}" ${k === (f?.groups?.[0] ?? "carbo") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <p class="hint">Valores por 100 g:</p>
+    <div class="two">${[["kcal", "kcal"], ["protein_g", "Proteína (g)"], ["carbs_g", "Carboidrato (g)"], ["fat_g", "Gordura (g)"]].map(([k, l]) =>
+      `<label>${l}<input name="${k}" inputmode="decimal" value="${v(k)}"></label>`).join("")}</div>
+    <div class="two"><label>Medida caseira<input name="unit_label" maxlength="40" placeholder="fatia" value="${v("unit_label")}"></label>
+      <label>Gramas da medida<input name="unit_grams" inputmode="decimal" value="${v("unit_grams")}"></label></div>
+    <button class="primary">Salvar alimento</button>
+    ${f?.id ? `<button type="button" class="link danger" id="del-food">Apagar alimento</button>` : ""}</form>`;
+  if (!sheet.open) sheet.showModal();
+}
+async function readLabel(input) {
+  const strong = $("strong", input.closest("label"));
+  input.disabled = true;
+  strong.textContent = "Lendo o rótulo…";
+  const form = input.form;
+  try {
+    const { group, remaining, ...r } = await store.ai({ mode: "label", image: await shrink(input.files[0], 1600) });
+    if (form.isConnected) { openFood({ ...r, groups: [group], source: "Rótulo" }); toast("Confira os valores com o rótulo antes de salvar."); }
+  } catch (e) {
+    toast(e.message);
+    input.disabled = false; input.value = "";
+    strong.textContent = "Ler a foto do rótulo";
+  }
+}
+async function saveFood(f) {
+  const v = Object.fromEntries(new FormData(f)), n = (k) => num(v[k] || 0);
+  if (!v.name.trim()) return toast("Informe o nome do alimento.");
+  if (v.kcal === "" || !(n("kcal") >= 0 && n("kcal") <= 900)) return toast("Informe as kcal por 100 g, de 0 a 900.");
+  if (["protein_g", "carbs_g", "fat_g"].some((k) => !(n(k) >= 0 && n(k) <= 100))) return toast("Proteína, carboidrato e gordura vão de 0 a 100 g.");
+  const unit = n("unit_grams");
+  if (!(unit >= 0 && unit <= 2000)) return toast("Confira as gramas da medida caseira.");
+  const row = {
+    name: v.name.trim(), kcal: n("kcal"), protein_g: n("protein_g"), carbs_g: n("carbs_g"), fat_g: n("fat_g"),
+    groups: [v.group, ...(editing?.id && editing.groups[0] === v.group ? editing.groups.slice(1) : [])],
+    unit_label: unit ? v.unit_label.trim() || "medida" : null, unit_grams: unit || null,
+    source: editing?.source ?? "Cadastro",
+  };
+  if (editing?.id) row.id = editing.id;
+  await busy($(".primary", f), async () => {
+    await store.saveFood(row);
+    foods = await store.foods();
+    swap.id = foodByName(row.name)?.id ?? swap.id;
+    sheet.close();
+    await draw();
+    toast("Alimento salvo.");
+  });
+}
+
 /* ---------- perfil ---------- */
 async function viewProfile() {
+  const { profile, weights } = people[me];
   const p = profile ?? { goal: "manter", activity: 1.2 };
-  const r = result();
+  const r = result(me);
   const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`).join("");
   return `<header><h1>${profile ? "Perfil e meta" : "Vamos começar"}</h1></header>
     ${r ? `${r.tdee ? `<dl class="figures">
@@ -310,7 +466,7 @@ async function viewProfile() {
       <label>Objetivo<select name="goal">${opt([["manter", "Manter o peso"], ["leve", "Déficit leve (10%)"], ["moderado", "Déficit moderado (20%, até 500 kcal)"]], p.goal)}</select></label>
       <label class="check"><input type="checkbox" name="needs_professional" ${p.needs_professional ? "checked" : ""}>
         <span>Estou grávida ou amamentando, tenho ou tive transtorno alimentar, ou tenho uma doença ou uso um remédio que afeta peso ou alimentação.
-        <small>Guardamos só esta marca, sem perguntar qual. Com ela, o app não sugere meta.</small></span></label>
+        <small>Guardamos só esta marca, sem perguntar qual. Com ela, o app não sugere meta. Quem divide o app com você também vê este perfil.</small></span></label>
       <button class="primary">Salvar perfil</button></form>
     <p class="hint">Estimativas para adultos. Não substituem avaliação de médico ou nutricionista.</p>
     ${isDemo ? "" : `<button class="secondary" id="out">Sair</button>`}
@@ -327,7 +483,7 @@ async function saveProfile(f) {
       goal: v.goal, needs_professional: f.needs_professional.checked,
     });
     if ("kg" in v) await store.saveWeight({ measured_on: dayKey(), weight_kg: kg });
-    [profile, weights] = await Promise.all([store.profile(), store.weights()]);
+    await loadPerson(me);
     await draw();
     scrollTo(0, 0);
     toast("Perfil salvo.");
@@ -347,43 +503,64 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   try {
-    if (b.dataset.tab) { tab = b.dataset.tab; if (tab === "hoje") day = new Date(); await draw(); scrollTo(0, 0); }
+    if (b.dataset.tab) { tab = b.dataset.tab; who = me; if (tab === "hoje") day = new Date(); await draw(); scrollTo(0, 0); }
+    else if (b.dataset.who) { who = b.dataset.who; await draw(); }
+    else if (b.id === "insight") await readWeek(b);
+    else if (b.dataset.food !== undefined) openFood(foods.find((f) => f.id === b.dataset.food));
+    else if (b.id === "del-food") {
+      if (await ask("Apagar alimento?", "Ele sai da lista dos dois. As refeições já salvas não mudam.", "Apagar")) {
+        await store.deleteFood(editing.id); foods = await store.foods(); sheet.close(); await draw();
+      }
+    }
     else if (b.id === "new") openStart();
     else if (b.dataset.day) { day = atMidnight(day, Number(b.dataset.day)); await draw(); }
     else if (b.dataset.auth) { authMode = b.dataset.auth; drawAuth(); }
     else if (b.hasAttribute("data-close")) sheet.close();
     else if (b.id === "manual") openReview("manual", [blank()]);
-    else if (b.id === "add") { draft.kind = $("#review").kind.value; draft.when = $("#review").when.value; draft.items.push(blank()); drawReview(); sheet.querySelector("li:last-child input").focus(); }
-    else if (b.dataset.remove) { draft.kind = $("#review").kind.value; draft.when = $("#review").when.value; draft.items.splice(b.dataset.remove, 1); drawReview(); }
+    else if (b.id === "add") { keepMeta(); draft.items.push(blank()); drawReview(); sheet.querySelector("li:last-child input").focus(); }
+    else if (b.dataset.remove) { keepMeta(); draft.items.splice(b.dataset.remove, 1); drawReview(); }
     else if (b.dataset.del) {
       if (await ask("Apagar refeição?", "Ela sai do total do dia e não dá para recuperar.", "Apagar")) { await store.deleteMeal(b.dataset.del); await draw(); }
     } else if (b.id === "wipe") {
       if (await ask("Apagar seus dados?", "Perfil, pesagens e refeições serão apagados de vez. Seu login continua existindo.", "Apagar tudo")) {
-        await store.deleteAll(); await load(); toast("Dados apagados.");
+        await store.deleteAll(); insight = null; await load(); toast("Dados apagados.");
       }
     } else if (b.id === "out") await store.signOut();
   } catch (err) { toast(err.message); }
 });
 document.addEventListener("submit", (e) => {
-  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile }[e.target.id];
+  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood }[e.target.id];
   if (!run) return;
   e.preventDefault();
   run(e.target);
 });
-document.addEventListener("input", (e) => { if (e.target.dataset.f) editItem(e.target); });
-document.addEventListener("change", (e) => { if (e.target.id === "photo" && e.target.files[0]) analyze(e.target.files[0]); });
+document.addEventListener("input", (e) => {
+  if (e.target.dataset.f) editItem(e.target);
+  if (e.target.id === "swap-grams") { swap.grams = e.target.value; $("#swap-list").innerHTML = swapList(); }
+});
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.id === "photo" && t.files[0]) analyze(t.files[0]);
+  if (t.id === "label-photo" && t.files[0]) readLabel(t);
+  if (t.id === "swap-food") { swap = { id: t.value, grams: foods.find((f) => f.id === t.value).unit_grams ?? 100 }; draw(); }
+  if (t.dataset.use) useSwap(t);
+});
 
 /* ---------- início ---------- */
 $("#demo").hidden = !isDemo;
 try {
   store = await createStore();
   store.onAuth(async (event, u) => {
-    if (event === "PASSWORD_RECOVERY") { user = u; authMode = "nova"; return drawAuth(); }
+    if (event === "PASSWORD_RECOVERY") { me = u.id; authMode = "nova"; return drawAuth(); }
     if (authMode === "nova" && u) return;
-    if (!u) { user = null; profile = null; weights = []; tab = "hoje"; authMode = "entrar"; if (sheet.open) sheet.close(); return drawAuth(); }
-    if (user) return; // renovação de token: nada a redesenhar
-    user = u;
-    try { await load(); } catch (e) { user = null; main.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+    if (!u) {
+      me = who = insight = null; members = []; foods = []; people = {}; tab = "hoje"; authMode = "entrar";
+      if (sheet.open) sheet.close();
+      return drawAuth();
+    }
+    if (me === u.id) return; // renovação de token: nada a redesenhar
+    me = u.id;
+    try { await load(); } catch (e) { me = null; main.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
   });
 } catch (e) {
   console.error(e);

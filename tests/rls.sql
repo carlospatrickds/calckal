@@ -7,7 +7,9 @@ create function auth.uid() returns uuid language sql stable as $$ select nullif(
 alter default privileges in schema public grant all on tables to anon, authenticated;
 alter default privileges in schema public grant execute on functions to anon, authenticated;
 \ir ../supabase/migrations/0001_initial_schema.sql
-insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
+\ir ../supabase/migrations/0002_household.sql
+insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b'), ('00000000-0000-0000-0000-00000000000c');
+insert into public.household_members values ('00000000-0000-0000-0000-00000000000a', 'A'), ('00000000-0000-0000-0000-00000000000b', 'B');
 
 set role authenticated;
 set test.uid = '00000000-0000-0000-0000-00000000000a';
@@ -30,13 +32,26 @@ end $$;
 
 set test.uid = '00000000-0000-0000-0000-00000000000b';
 do $$ declare n int; begin
-  assert (select count(*) from public.meals) + (select count(*) from public.meal_items)
-       + (select count(*) from public.weights) + (select count(*) from public.analysis_usage) = 0, 'B viu dados de A';
+  assert (select count(*) from public.meal_items) = 2 and (select count(*) from public.weights) = 1, 'B deveria ver A';
+  assert (select count(*) from public.household_members) = 2 and (select count(*) from public.foods) > 40, 'lista da casa';
   delete from public.meals; get diagnostics n = row_count; assert n = 0, 'B apagou de A';
+  update public.weights set weight_kg = 99; get diagnostics n = row_count; assert n = 0, 'B editou A';
+  begin insert into public.household_members values ('00000000-0000-0000-0000-00000000000c', 'C'); assert false, 'membro pelo app';
+  exception when insufficient_privilege then null; end;
   begin insert into public.meal_items (meal_id, name, grams, kcal) values (current_setting('test.meal')::uuid, 'x', 1, 1); assert false, 'B anexou item em A';
   exception when foreign_key_violation then null; end;
   begin insert into public.weights (user_id, measured_on, weight_kg) values ('00000000-0000-0000-0000-00000000000a', '2026-01-01', 70); assert false, 'B gravou como A';
   exception when insufficient_privilege then null; end;
+end $$;
+
+-- C tem conta, mas não foi liberado.
+set test.uid = '00000000-0000-0000-0000-00000000000c';
+do $$ begin
+  assert (select count(*) from public.meals) + (select count(*) from public.weights) + (select count(*) from public.foods)
+       + (select count(*) from public.household_members) = 0, 'C viu dados';
+  begin insert into public.weights (measured_on, weight_kg) values (current_date, 70); assert false, 'C gravou';
+  exception when insufficient_privilege then null; end;
+  begin perform public.consume_analysis(); assert false, 'C usou a IA'; exception when raise_exception then null; end;
 end $$;
 
 set role anon; set test.uid = '';

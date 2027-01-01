@@ -60,3 +60,19 @@ test("foto sem comida devolve lista vazia; preflight responde", async () => {
   assert.deepEqual((await (await post({ image: JPEG })).json()).items, []);
   assert.equal((await h(new Request("http://x", { method: "OPTIONS" }))).status, 204);
 });
+
+test("rótulo: devolve valores ou recusa foto ilegível", async () => {
+  const label = { found: true, name: "Goma X", group: "carbo", kcal: 242, protein_g: 0, carbs_g: 60, fat_g: 0 };
+  const ok = await setup({ openai: async () => answer(label) }).post({ mode: "label", image: JPEG });
+  assert.equal((await ok.json()).kcal, 242);
+  assert.equal((await setup({ openai: async () => answer({ ...label, found: false }) }).post({ mode: "label", image: JPEG })).status, 422);
+});
+test("semana: envia só o resumo, sem imagem, e limita o tamanho", async () => {
+  const calls = [];
+  const { post } = setup({ openai: async (b) => { calls.push(b); return answer({ summary: "ok", points: ["a", "b"] }); } });
+  assert.deepEqual((await (await post({ mode: "week", week: { kcal: 1 } })).json()).points, ["a", "b"]);
+  assert.equal(calls[0].input[0].content.length, 1);
+  assert.equal((await post({ mode: "week", week: { x: "a".repeat(9000) } })).status, 400);
+  assert.equal((await post({ mode: "outro", image: JPEG })).status, 400);
+  assert.equal(calls.length, 1);
+});

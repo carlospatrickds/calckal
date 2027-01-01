@@ -62,3 +62,44 @@ export function calculate(profile, weightKg, today = new Date()) {
   }
   return { ...base, target, deficit: r10(tdee) - target, alerts };
 }
+
+export const GROUPS = {
+  carbo: "Arroz, raízes, cuscuz e pães", proteina: "Carnes e ovos", recheio: "Queijos, ovos e requeijão",
+  feijao: "Feijões", fruta: "Frutas", verdura: "Verduras e legumes", outro: "Outros",
+};
+const r1 = (n) => Math.round(n * 10) / 10;
+export const MACROS = ["kcal", "protein_g", "carbs_g", "fat_g"];
+export const portion = (food, grams) =>
+  Object.fromEntries(MACROS.map((k) => [k, r1((Number(food[k]) * grams) / 100)]));
+
+/** Quantidades com as mesmas calorias, dentro dos grupos do alimento. */
+export function equivalents(food, grams, foods) {
+  const base = portion(food, grams);
+  return foods
+    .filter((f) => f.name !== food.name && Number(f.kcal) > 0 && f.groups.some((g) => g !== "outro" && food.groups.includes(g)))
+    .map((f) => {
+      const g = Math.max(5, Math.round((base.kcal / Number(f.kcal)) * 20) * 5);
+      const p = portion(f, g);
+      const lost = base.protein_g - p.protein_g;
+      return { food: f, grams: g, ...p, lessProtein: lost >= 5 && lost > base.protein_g * 0.25 ? r1(lost) : 0 };
+    })
+    .sort((a, b) => a.food.name.localeCompare(b.food.name, "pt-BR"));
+}
+
+/** Resumo de dias consecutivos. days: [{ key, meals }]. Dia sem registro não entra na média. */
+export function summarize(days, target) {
+  const rows = days.map(({ key, meals }) => {
+    const items = meals.flatMap((m) => m.meal_items);
+    const total = (k) => items.reduce((t, i) => t + Number(i[k]), 0);
+    return { key, logged: items.length > 0, kcal: Math.round(total("kcal")), protein_g: Math.round(total("protein_g")) };
+  });
+  const logged = rows.filter((r) => r.logged);
+  const avg = (k) => (logged.length ? Math.round(logged.reduce((t, r) => t + r[k], 0) / logged.length) : 0);
+  const count = {};
+  for (const d of days) for (const m of d.meals) for (const i of m.meal_items) count[i.name] = (count[i.name] ?? 0) + 1;
+  return {
+    rows, logged: logged.length, kcal: avg("kcal"), protein_g: avg("protein_g"),
+    near: target ? logged.filter((r) => Math.abs(r.kcal - target) <= target * 0.1).length : null,
+    top: Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, times]) => ({ name, times })),
+  };
+}
