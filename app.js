@@ -1,5 +1,6 @@
 import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, habits, mealsLeft, planStatus, portion, splitRest, suitable, summarize } from "./calc.js";
 import { allergyIn, parseAvoid } from "./allergy.js";
+import { parsePantryFile } from "./pantry-file.js";
 import { createStore, dayKey, isDemo } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -95,7 +96,7 @@ async function draw() {
   const id = ++drawId;
   document.querySelectorAll("nav [data-tab]").forEach((b) =>
     b.toggleAttribute("aria-current", b.dataset.tab === tab));
-  const html = await { hoje: viewDay, evolucao: viewProgress, trocas: viewSwaps, perfil: viewProfile }[tab]();
+  const html = await { hoje: viewDay, evolucao: viewProgress, despensa: viewPantry, trocas: viewSwaps, perfil: viewProfile }[tab]();
   if (id === drawId) { main.innerHTML = html; previewPlan(); }
 }
 const avoidOf = (id) => people[id]?.profile?.avoid ?? [];
@@ -191,7 +192,7 @@ async function viewDay() {
         <p>${m.meal_items.map((i) => esc(i.name)).join(", ")}</p></div>
         <b>${nf(sum(m.meal_items, "kcal"))}</b>
         ${mine ? `<button class="icon" data-del="${esc(m.id)}" aria-label="Apagar ${KINDS[m.kind]}">×</button>` : ""}</li>`).join("")}</ul>`
-      : `<p class="empty">Nenhuma refeição neste dia.${mine ? " Toque em Registrar para começar." : ""}</p>`}`;
+      : `<p class="empty">Nenhuma refeição neste dia.${mine ? " Toque no + para registrar." : ""}</p>`}`;
 }
 
 /* ---------- registrar ---------- */
@@ -668,10 +669,7 @@ function swapList() {
 }
 async function viewSwaps() {
   if (!foods.some((f) => f.id === swap.id)) swap.id = (foodByName("Arroz branco cozido") ?? foods[0])?.id ?? null;
-  return `<header><h1>Despensa</h1></header>
-    <p class="hint tight">O que vocês têm em casa. As ideias da IA saem daqui.</p>
-    <button class="primary" id="pantry">${pantryLabel()}</button>
-    <header class="next"><h1>Trocas</h1></header>
+  return `<header><h1>Trocas</h1></header>
     <div class="card two meta rev"><label>Alimento<select id="swap-food">${foodOptions(swap.id)}</select></label>
       <label>Gramas<input id="swap-grams" inputmode="decimal" value="${esc(swap.grams)}"></label></div>
     <div id="swap-list">${swapList()}</div>
@@ -684,6 +682,8 @@ function openPantry() {
   sheet.innerHTML = `<div class="sheet-head"><h1>Despensa</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
     <label class="photo small"><input type="file" id="pantry-photo" accept="image/*" multiple><strong>Ler prints ou fotos</strong>
       <span>Selecione todos de uma vez, até ${MAX_PRINTS}</span></label>
+    <label class="photo small file"><input type="file" id="pantry-file" accept=".json,application/json"><strong>Carregar arquivo do Despensa-ai</strong>
+      <span>O JSON de alimentos, sem usar IA</span></label>
     <form id="pantry-add" class="two meta rev"><label>Adicionar item<input name="name" maxlength="120" required></label>
       <button class="primary" data-busy="…">Incluir</button></form>
     ${pantry.length ? `<ul class="list pantry">${pantry.map((p) => {
@@ -728,20 +728,34 @@ async function readPantry(input) {
     const items = mergeItems(lists);
     if (!input.isConnected || !sheet.open) return;
     if (!items.length) throw lastError ?? new Error("Não encontrei alimentos nessas imagens.");
-    sheet.innerHTML = `<form id="pantry-review"><div class="sheet-head"><h1>Confira os ${items.length} itens</h1>
-        <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
-      <ul class="list pantry">${items.map((i, n) => `<li><label class="check"><input type="checkbox" name="on" value="${n}" checked>
-        <span>${esc(i.name)}${i.quantity ? ` · ${esc(i.quantity)}` : ""}</span></label>
-        <select aria-label="Alimento correspondente a ${esc(i.name)}">${foodLink(foodByName(i.food)?.id)}</select></li>`).join("")}</ul>
-      ${pantry.length ? `<label class="check"><input type="checkbox" name="replace"><span>Trocar a despensa inteira por esta lista</span></label>` : ""}
-      <button class="primary">Salvar na despensa</button></form>`;
-    $("#pantry-review").items = items;
+    reviewPantry(items);
     if (lastError) toast(`Li ${done} de ${files.length}. Salve estes e envie de novo só os que faltaram.`);
   } catch (e) {
     toast(e.message);
     input.disabled = false; input.value = "";
     strong.textContent = "Ler prints ou fotos";
   }
+}
+/** Conferência dos itens lidos. full: a lista é a despensa completa, então sugere trocar tudo. */
+function reviewPantry(items, full = false) {
+  // O que já foi ligado à mão na despensa atual continua ligado.
+  const known = (name) => pantry.find((p) => p.name.toLowerCase() === name.toLowerCase())?.food_id;
+  sheet.innerHTML = `<form id="pantry-review"><div class="sheet-head"><h1>Confira os ${items.length} itens</h1>
+      <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <ul class="list pantry">${items.map((i, n) => `<li><label class="check"><input type="checkbox" name="on" value="${n}" ${i.sure === false ? "" : "checked"}>
+      <span>${esc(i.name)}${i.quantity ? ` · ${esc(i.quantity)}` : ""}${i.sure === false ? "<small>Sem segmento no Despensa-ai. Marque se for alimento.</small>" : ""}</span></label>
+      <select aria-label="Alimento correspondente a ${esc(i.name)}">${foodLink(known(i.name) ?? foodByName(i.food)?.id)}</select></li>`).join("")}</ul>
+    ${pantry.length ? `<label class="check"><input type="checkbox" name="replace" ${full ? "checked" : ""}><span>Trocar a despensa inteira por esta lista
+      <small>Tira da despensa o que não está aqui, inclusive o que foi incluído à mão.</small></span></label>` : ""}
+    <button class="primary">Salvar na despensa</button></form>`;
+  $("#pantry-review").items = items;
+}
+async function readPantryFile(input) {
+  try {
+    if (input.files[0].size > 1e6) throw new Error("Arquivo grande demais para ser uma despensa.");
+    const items = parsePantryFile(await input.files[0].text());
+    if (input.isConnected && sheet.open) reviewPantry(items, true);
+  } catch (e) { toast(e.message); input.value = ""; }
 }
 async function savePantry(f, items, replace) {
   if (!items.length) return toast("Marque pelo menos um item.");
@@ -767,6 +781,15 @@ function guessFood(name) {
   return foodByName(name) ?? (hits.length === 1 ? hits[0] : null);
 }
 
+async function viewPantry() {
+  return `<header><h1>Despensa</h1></header>
+    <p class="hint tight">O que vocês têm em casa. As ideias da IA saem daqui.</p>
+    <button class="primary" id="pantry">${pantry.length ? "Atualizar a despensa" : "Preencher a despensa"}</button>
+    ${pantry.length ? `<ul class="list pantry">${pantry.map((p) => {
+      const f = foods.find((x) => x.id === p.food_id);
+      return `<li><span>${esc(p.name)}${cannotHtml(p.name, f?.name)}</span><b>${esc(p.quantity)}</b></li>`;
+    }).join("")}</ul>` : ""}`;
+}
 let editing = null;
 function openFood(f) {
   editing = f;
@@ -970,6 +993,7 @@ document.addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "photo" && t.files[0]) analyze(t.files[0]);
   if (t.id === "pantry-photo" && t.files[0]) readPantry(t);
+  if (t.id === "pantry-file" && t.files[0]) readPantryFile(t);
   if (t.id === "label-photo" && t.files[0]) readLabel(t);
   if (t.id === "swap-food") { swap = { id: t.value, grams: foods.find((f) => f.id === t.value).unit_grams ?? 100 }; draw(); }
   if (t.dataset.use) useSwap(t);

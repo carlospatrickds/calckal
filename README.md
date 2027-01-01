@@ -4,7 +4,7 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 
 - Cada pessoa tem login, meta e porções próprias. Os membros veem os dados uns dos outros, mas só editam os seus.
 - Lista de alimentos da casa, com trocas de mesmas calorias e aviso quando a proteína cai.
-- Despensa da casa, preenchida à mão ou por print/foto; as trocas mostram primeiro o que há em casa.
+- Despensa da casa, preenchida à mão, por prints/fotos ou pelo JSON de alimentos do Despensa-ai (sem IA); as trocas mostram primeiro o que há em casa.
 - Registro por foto, por gravação de voz (até 2 minutos, com pausa), por relato escrito ("comi 2 pães com ovo") ou pela lista. A IA identifica e estima o peso; as calorias vêm da tabela da casa quando o alimento está nela.
 - Alergias por pessoa: um filtro por palavras no app (`allergy.js`) tira os itens das trocas e sugestões e avisa nos registros. Não lê ingredientes nem contaminação cruzada.
 - Resto do dia: o que sobrou da meta é dividido entre as refeições que faltam, cada uma entre 60% e 150% do tamanho normal.

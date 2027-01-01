@@ -1,6 +1,6 @@
 // Guarda só a casca do app. Dados e chamadas ao Supabase nunca entram no cache.
-const CACHE = "deficit-v18";
-const SHELL = ["./", "styles.css", "app.js", "calc.js", "allergy.js", "store.js", "config.js", "manifest.webmanifest", "icons/icon-192.png"];
+const CACHE = "deficit-v20";
+const SHELL = ["./", "styles.css", "app.js", "calc.js", "allergy.js", "pantry-file.js", "store.js", "config.js", "manifest.webmanifest", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "no-cache" })))).then(() => self.skipWaiting()));
