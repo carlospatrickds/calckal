@@ -95,7 +95,9 @@ test("resto do dia: divide o que sobrou, com limites", () => {
   assert.deepEqual(day, { lanche: 240, jantar: 560 });
   assert.deepEqual(splitRest(["lanche", "jantar"], 2000, 1400), { lanche: 180, jantar: 420 });
   assert.deepEqual(splitRest(["jantar"], 2000, 2500), { jantar: 340 });
-  assert.deepEqual(splitRest(["jantar"], 2000, 0), { jantar: 840 });
+  assert.deepEqual(splitRest(["jantar"], 2000, 0), { jantar: 2000 });
+  const all = splitRest(["almoco", "lanche", "jantar"], 1890, 0);
+  assert.ok(Math.abs(all.almoco + all.lanche + all.jantar - 1890) <= 10, JSON.stringify(all));
 });
 test("não avisa limite quando a estimativa arredondada já é o objetivo", () => {
   const r = calculate({ sex: "M", birth_date: "1986-06-01", height_cm: 180, activity: 1.2, needs_professional: false,

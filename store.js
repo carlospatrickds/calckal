@@ -38,6 +38,13 @@ async function supabaseStore() {
       return ok(r);
     },
     deleteFood: async (id) => ok(await db.from("foods").delete().eq("id", id)),
+    dishes: async () => ok(await db.from("dishes").select("id,name,kind,prep,items").order("name")),
+    saveDish: async (d) => {
+      const r = await db.from("dishes").upsert({ ...d, updated_at: new Date().toISOString() });
+      if (r.error?.code === "23505") throw new Error("Já existe um prato com esse nome.");
+      return ok(r);
+    },
+    deleteDish: async (id) => ok(await db.from("dishes").delete().eq("id", id)),
     pantry: async () => ok(await db.from("pantry_items").select("id,name,quantity,food_id").order("name")),
     savePantry: async (items, replace) => ok(await db.rpc("save_pantry", { p_items: items, p_replace: replace })),
     deletePantry: async (id) => ok(await db.from("pantry_items").delete().eq("id", id)),
@@ -113,6 +120,9 @@ function demoStore() {
   }
   let pantry = [["Arroz", "2 kg", "Arroz branco cozido"], ["Ovos", "12", "Ovo de galinha cozido"], ["Cuscuz", "1 pacote", "Cuscuz de milho cozido"]]
     .map(([name, quantity, food_id]) => ({ id: name, name, quantity, food_id }));
+  let dishes = [{ id: "p1", name: "Pão com ovo", kind: "cafe", prep: "Mexa o ovo na frigideira e sirva no pão aquecido.", items: [item("Pão", 50), item("Ovo", 50)] },
+    { id: "p2", name: "Cuscuz com queijo", kind: "jantar", prep: "", items: [item("Cuscuz", 150), item("Queijo", 30)] }]
+    .map((d) => ({ ...d, items: d.items.map((i) => ({ ...i, name: foods.find((f) => f.name.startsWith(i.name)).name })) }));
   const sleep = () => new Promise((r) => setTimeout(r, 700));
   return {
     onAuth: (cb) => setTimeout(() => cb("INITIAL_SESSION", { id: "a" })),
@@ -120,6 +130,9 @@ function demoStore() {
     foods: async () => foods,
     saveFood: async (f) => { foods = [...foods.filter((x) => x.id !== f.id), { ...f, id: f.id ?? "f" + ++n }]; },
     deleteFood: async (id) => { foods = foods.filter((f) => f.id !== id); },
+    dishes: async () => dishes,
+    saveDish: async (d) => { dishes = [...dishes.filter((x) => x.id !== d.id), { ...d, id: d.id ?? "p" + ++n }]; },
+    deleteDish: async (id) => { dishes = dishes.filter((d) => d.id !== id); },
     pantry: async () => pantry,
     savePantry: async (items, replace) => {
       const names = new Set(items.map((i) => i.name.toLowerCase()));

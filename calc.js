@@ -134,16 +134,15 @@ export const mealsLeft = (logged, currentKind) =>
   ORDER.slice(ORDER.indexOf(currentKind)).filter((k) => !logged.includes(k));
 
 /**
- * Divide o que sobrou da meta entre as refeições que faltam.
- * Cada uma fica entre 60% e 150% do tamanho normal: um excesso não vira jejum,
- * e uma refeição pulada (ou não registrada) não vira um jantar enorme.
+ * Divide tudo o que sobrou da meta entre as refeições em aberto; a soma fecha com o saldo.
+ * Cada uma tem pelo menos 60% do tamanho normal: um excesso não vira jejum.
  */
 export function splitRest(kinds, target, eaten) {
   const shares = kinds.reduce((t, k) => t + MEAL_SHARE[k], 0);
   return Object.fromEntries(kinds.map((k) => {
     const normal = target * MEAL_SHARE[k];
     const part = ((target - eaten) * MEAL_SHARE[k]) / shares;
-    return [k, r10(Math.min(Math.max(part, normal * 0.6), normal * 1.5))];
+    return [k, r10(Math.max(part, normal * 0.6))];
   }));
 }
 

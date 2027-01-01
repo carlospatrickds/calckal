@@ -12,6 +12,7 @@ alter default privileges in schema public grant execute on functions to anon, au
 \ir ../supabase/migrations/0004_pantry.sql
 \ir ../supabase/migrations/0005_allergies.sql
 \ir ../supabase/migrations/0006_ai_limit.sql
+\ir ../supabase/migrations/0007_dishes.sql
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b'), ('00000000-0000-0000-0000-00000000000c');
 insert into public.household_members values ('00000000-0000-0000-0000-00000000000a', 'A'), ('00000000-0000-0000-0000-00000000000b', 'B');
 
@@ -50,6 +51,9 @@ do $$ declare n int; begin
   assert (select quantity = '5 kg' and food_id is not null from public.pantry_items where lower(name) = 'arroz'), 'atualização';
   perform public.save_pantry('[{"name":"Leite"}]', true);
   assert (select count(*) from public.pantry_items) = 1, 'troca da lista';
+  insert into public.dishes (name, kind, items) values ('Pão com ovo', 'cafe', '[{"name":"Pão","grams":50,"kcal":150}]');
+  begin insert into public.dishes (name, items) values ('pão com OVO', '[{}]'); assert false, 'prato repetido'; exception when unique_violation then null; end;
+  begin insert into public.dishes (name, items) values ('Vazio', '[]'); assert false, 'prato vazio'; exception when check_violation then null; end;
   begin insert into public.household_members values ('00000000-0000-0000-0000-00000000000c', 'C'); assert false, 'membro pelo app';
   exception when insufficient_privilege then null; end;
   begin insert into public.meal_items (meal_id, name, grams, kcal) values (current_setting('test.meal')::uuid, 'x', 1, 1); assert false, 'B anexou item em A';
@@ -61,7 +65,7 @@ end $$;
 -- C tem conta, mas não foi liberado.
 set test.uid = '00000000-0000-0000-0000-00000000000c';
 do $$ begin
-  assert (select count(*) from public.meals) + (select count(*) from public.weights) + (select count(*) from public.foods) + (select count(*) from public.pantry_items)
+  assert (select count(*) from public.meals) + (select count(*) from public.weights) + (select count(*) from public.foods) + (select count(*) from public.pantry_items) + (select count(*) from public.dishes)
        + (select count(*) from public.household_members) = 0, 'C viu dados';
   begin insert into public.weights (measured_on, weight_kg) values (current_date, 70); assert false, 'C gravou';
   exception when insufficient_privilege then null; end;

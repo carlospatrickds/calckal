@@ -12,7 +12,7 @@ const sum = (items, k) => items.reduce((t, i) => t + Number(i[k] || 0), 0);
 
 const main = $("main");
 let store, me = null, who = null, tab = "hoje", day = new Date(), draft = null, drawId = 0;
-let members = [], foods = [], pantry = [], people = {}; // people: { [id]: { profile, weights } }
+let members = [], foods = [], pantry = [], dishes = [], people = {}; // people: { [id]: { profile, weights } }
 let swap = { id: null, grams: 100 }, insight = null;
 
 /* ---------- utilidades ---------- */
@@ -88,7 +88,7 @@ async function load() {
   document.body.classList.remove("out");
   members.sort((a, b) => (b.user_id === me) - (a.user_id === me));
   who = me;
-  [foods, pantry] = await Promise.all([store.foods(), store.pantry(), ...members.map((m) => loadPerson(m.user_id))]);
+  [foods, pantry, dishes] = await Promise.all([store.foods(), store.pantry(), store.dishes(), ...members.map((m) => loadPerson(m.user_id))]);
   if (!people[me].profile || !people[me].weights.length) tab = "perfil";
   await draw();
 }
@@ -158,20 +158,27 @@ function setSkipped(list) {
   } catch { /* sem armazenamento: fica só na memória */ }
 }
 const left = (meals) => mealsLeft(meals.map((m) => m.kind), guessKind()).filter((k) => !skipped().includes(k));
-function restHtml(meals, target) {
-  const kinds = left(meals);
-  const undo = skipped().length ? `<button class="link" id="unskip">Desfazer as refeições puladas</button>` : "";
+/** Refeições de horários que já passaram, sem registro e sem "Não comi". */
+const missedOf = (meals) => {
   const order = Object.keys(KINDS), logged = meals.map((m) => m.kind);
-  const missed = order.slice(0, order.indexOf(guessKind())).filter((k) => !logged.includes(k) && !skipped().includes(k));
+  return order.slice(0, order.indexOf(guessKind())).filter((k) => !logged.includes(k) && !skipped().includes(k));
+};
+/** Divide o saldo também com as que estão sem registro, que podem ter sido comidas. */
+const budgetFor = (meals, target, extra = []) =>
+  splitRest([...new Set([...missedOf(meals), ...left(meals), ...extra])], target, sum(meals.flatMap((m) => m.meal_items), "kcal"));
+function restHtml(meals, target) {
+  const kinds = left(meals), missed = missedOf(meals);
+  const undo = skipped().length ? `<button class="link" id="unskip">Desfazer as refeições puladas</button>` : "";
+  const rest = budgetFor(meals, target);
   const past = missed.length ? `<section class="card rest"><h2>Ainda sem registro</h2><ul>${missed.map((k) =>
-    `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><button class="link" data-log="${k}">Registrar</button>
-      <button class="link" data-skip="${k}">Não comi</button></li>`).join("")}</ul>
-    <p class="hint tight">Se você comeu e não registrar, as sugestões do resto do dia ficam maiores do que deveriam.</p></section>` : "";
+    `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><b>cerca de ${nf(rest[k])} kcal</b>
+      <span class="acts"><button class="link" data-skip="${k}">Não comi</button><button class="link" data-log="${k}">Registrar</button></span></li>`).join("")}</ul>
+    <p class="hint tight">Essas calorias estão reservadas. Se você não comeu, toque em Não comi e elas passam para as próximas refeições.</p></section>` : "";
   if (!kinds.length) return past + undo;
-  const rest = splitRest(kinds, target, sum(meals.flatMap((m) => m.meal_items), "kcal"));
   return `${past}<section class="card rest"><h2>Para o resto do dia</h2><ul>${kinds.map((k) =>
     `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><b>cerca de ${nf(rest[k])} kcal</b>
       <button class="link" data-skip="${k}">Não vou comer</button></li>`).join("")}</ul>
+    ${kinds.some((k) => rest[k] > 1000) ? `<p class="hint tight">Se for muito de uma vez, divida em mais refeições.</p>` : ""}
     <button class="secondary" id="suggest-day">Sugerir refeições</button>${undo}</section>`;
 }
 async function viewDay() {
@@ -216,7 +223,8 @@ function openStart(kind = null) {
   draft = null;
   endRecorder();
   sheet.innerHTML = `<div class="sheet-head"><h1>${kind ? `Registrar ${KINDS[kind].toLowerCase()}` : "Registrar refeição"}</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
-    <label class="photo"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
+    ${dishPicker(kind ?? guessKind())}
+    <label class="photo small"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
       <span>A IA sugere os alimentos e você confere</span></label>
     <div id="recorder">${recorderHtml()}</div>
     <form id="tell" class="tell"><label>Ou escreva o que comeu<textarea name="text" rows="2" maxlength="800" placeholder="Ex.: 2 pães com ovo e um copo de café com leite"></textarea></label>
@@ -227,6 +235,71 @@ function openStart(kind = null) {
       Evite fotos com rostos ou documentos.</p>`;
   if (!sheet.open) sheet.showModal();
 }
+/* ---------- pratos prontos ---------- */
+const dishText = (d) => [d.name, d.prep, ...d.items.map((i) => i.name)].join(" | ");
+const dishRow = (d, edit) => `<li><button data-dish="${esc(d.id)}"><span>${esc(d.name)}${cannotHtml(dishText(d))}<small>${d.items.map((i) => esc(i.name)).join(", ")}</small></span>
+    <b>${nf(sum(d.items, "kcal") * portionOf(d.id))} kcal</b></button>${edit ? `<button class="link" data-dish-edit="${esc(d.id)}">Editar</button>` : ""}</li>`;
+/** Os da refeição escolhida vêm primeiro, depois os que servem para qualquer uma. */
+function dishPicker(kind) {
+  const list = dishes.filter((d) => d.kind === kind || !d.kind);
+  return `<section class="dishes"><h2>Pratos prontos</h2>${list.length ? `<ul>${list.slice(0, 6).map((d) => dishRow(d)).join("")}</ul>`
+    : `<p class="hint">Nenhum prato para esta refeição ainda.</p>`}
+    <button class="link" id="all-dishes">Ver todos e cadastrar</button></section>`;
+}
+function openDishes() {
+  draft = null;
+  endRecorder();
+  const groups = [...Object.entries(KINDS), [null, "Qualquer refeição"]].map(([k, l]) => [l, dishes.filter((d) => (d.kind ?? null) === k)]).filter(([, d]) => d.length);
+  sheet.innerHTML = `<div class="sheet-head"><h1>Pratos prontos</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
+    <p class="hint tight">A lista é da casa: vale para todos. Ao registrar, cada um escolhe a própria porção.</p>
+    <button class="primary" id="new-dish">Novo prato</button>
+    <section class="dishes">${groups.map(([l, list]) => `<h2>${l}</h2><ul>${list.map((d) => dishRow(d, true)).join("")}</ul>`).join("") || `<p class="empty">Cadastre o que vocês comem sempre, como pão com ovo.</p>`}</section>`;
+  if (!sheet.open) sheet.showModal();
+}
+/* Porção de cada pessoa para cada prato, lembrada neste aparelho. */
+const portionKey = (id) => `portion:${me}:${id}`;
+function portionOf(id) {
+  try { const v = Number(localStorage.getItem(portionKey(id))); return v > 0 && v <= 5 ? v : 1; } catch { return 1; }
+}
+const scaleItems = (items, k) => items.map((i) => ({
+  ...i, grams: Math.round(i.grams * k * 10) / 10, ...Object.fromEntries(MACROS.map((m) => [m, Math.round(Number(i[m] || 0) * k * 10) / 10])),
+}));
+function useDish(id) {
+  const d = dishes.find((x) => x.id === id), k = portionOf(id);
+  openReview("manual", scaleItems(d.items, k));
+  draft.from = d; draft.factor = k;
+  drawReview();
+}
+function setPortion(k) {
+  keepMeta();
+  try { localStorage.setItem(portionKey(draft.from.id), String(k)); } catch { /* só não lembra */ }
+  draft.factor = k;
+  draft.items = scaleItems(draft.from.items, k);
+  draft.items.forEach(setRate);
+  drawReview();
+}
+/** Abre o cadastro do prato no mesmo editor de alimentos da refeição. */
+function openDish(d = {}, items = [blank()]) {
+  endRecorder();
+  const own = d.items ? scaleItems(d.items, 1) : items.map((i) => ({ ...i, confidence: null }));
+  own.forEach(setRate);
+  draft = { source: "manual", items: own, notes: "", estimated: false, eaten: null, dish: { id: d.id, name: d.name ?? "", kind: d.kind ?? null, prep: d.prep ?? "" } };
+  drawReview();
+  if (!sheet.open) sheet.showModal();
+}
+async function saveDish(form, items) {
+  const name = form.dish_name.value.trim();
+  if (!name) { toast("Dê um nome ao prato."); return form.dish_name.focus(); }
+  const row = { name, kind: form.kind.value || null, prep: form.prep.value.trim(), items };
+  if (draft.dish.id) row.id = draft.dish.id;
+  await busy($(".primary", form), async () => {
+    await store.saveDish(row);
+    dishes = await store.dishes();
+    openDishes();
+    toast("Prato salvo.");
+  });
+}
+
 /* sugestão: a IA combina alimentos da despensa e o app calcula as porções */
 const homeFoods = () => foods.filter((f) => safeForMe(f.name) && pantry.some((p) => p.food_id === f.id && safeForMe(p.name)));
 async function openSuggest(whole) {
@@ -249,9 +322,9 @@ async function suggest(f) {
     const log = await store.meals(me, atMidnight(now, -30), atMidnight(now, 1));
     const todayMeals = log.filter((m) => new Date(m.eaten_at) >= atMidnight(now));
     const eaten = todayMeals.flatMap((m) => m.meal_items), pending = left(todayMeals);
-    // Uma refeição só: ela divide o saldo com as outras que ainda faltam.
+    // O saldo é dividido com todas as refeições em aberto, mesmo quando se pede uma só.
     const kinds = pick === "dia" ? pending : [pick];
-    const budget = splitRest([...new Set([...pending, ...kinds])], result(me).target, sum(eaten, "kcal"));
+    const budget = budgetFor(todayMeals, result(me).target, kinds);
     const plan = kinds.map((kind) => {
       const { usual } = habits(log, kind, now);
       return { meal: kind, kcal: budget[kind], usual, foods: suitable(homeFoods(), kind, usual).slice(0, 80).map((x) => x.name) };
@@ -345,11 +418,11 @@ async function askContext() {
   const log = await store.meals(me, atMidnight(now, -30), atMidnight(now, 1));
   const today = log.filter((m) => new Date(m.eaten_at) >= atMidnight(now));
   const eaten = sum(today.flatMap((m) => m.meal_items), "kcal"), w = await week(me);
-  return { today, eaten, context: {
+  return { today, context: {
     time: now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), target,
     eaten: { kcal: Math.round(eaten), protein_g: Math.round(sum(today.flatMap((m) => m.meal_items), "protein_g")),
       meals: today.map((m) => ({ meal: KINDS[m.kind], items: m.meal_items.map((i) => `${i.name}, ${nf(i.grams)} g, ${nf(i.kcal)} kcal`) })) },
-    rest: target ? splitRest(left(today), target, eaten) : null,
+    rest: target ? budgetFor(today, target) : null,
     week: { days_logged: w.logged, avg_kcal: w.kcal, avg_protein_g: w.protein_g },
     usual: Object.fromEntries(Object.keys(KINDS).map((k) => [KINDS[k], habits(log, k, now).usual.slice(0, 6).map((u) => u.food)])),
     pantry: homeFoods().slice(0, 60).map((f) => f.name), avoid: avoidOf(me),
@@ -360,7 +433,7 @@ async function askAI(f) {
   const question = f.question.value.trim(), asker = me;
   if (question.length < 3) return toast("Escreva sua pergunta.");
   await busy($(".primary", f), async () => {
-    const { today, eaten, context } = await askContext();
+    const { today, context } = await askContext();
     // A despensa é a regra; fora dela, só se a pessoa falar em comprar ou se houver pouca coisa em casa.
     const home = homeFoods(), shopping = /compr|mercado|feira|supermerc/i.test(question);
     const allowed = home.length >= 4 && !shopping ? home : foods.filter((x) => safeForMe(x.name));
@@ -370,7 +443,7 @@ async function askAI(f) {
     if (me !== asker) return;
     const target = context.target;
     const options = target ? r.options.filter(isSafeOption).map((o) =>
-      fitOption(o, splitRest([...new Set([...left(today), o.meal])], target, eaten)[o.meal])) : [];
+      fitOption(o, budgetFor(today, target, [o.meal])[o.meal])) : [];
     const dropped = r.options.length > 0 && !options.length && target;
     chat.push({ q: question, a: dropped ? "A sugestão continha algo da sua lista de alergias e foi descartada. Pergunte de novo." : r.answer, options });
     if (f.isConnected) openAsk();
@@ -504,13 +577,20 @@ function openReview(source, items, notes = "", estimated = source === "foto") {
 function drawReview() {
   const d = draft;
   sheet.innerHTML = `<form id="review" novalidate>
-    <div class="sheet-head"><h1>${d.estimated ? "Confira antes de salvar" : "Alimentos"}</h1>
+    <div class="sheet-head"><h1>${d.dish ? (d.dish.id ? "Editar prato" : "Novo prato") : d.from ? esc(d.from.name) : d.estimated ? "Confira antes de salvar" : "Alimentos"}</h1>
       <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
     ${d.estimated ? `<p class="status total-plate">Este prato: cerca de <b id="plate-total"></b></p>
       <p class="alert">O peso é estimado e pode errar bastante, e as calorias vão junto. Corrija o que souber.${d.notes ? " " + esc(d.notes) : ""}</p>` : ""}
-    <div class="two meta"><label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
+    ${d.dish ? `<label>Nome do prato<input name="dish_name" maxlength="80" value="${esc(d.dish.name)}" placeholder="Pão com ovo"></label>
+      <label>Costuma ser<select name="kind"><option value="">Qualquer refeição</option>${Object.entries(KINDS).map(([k, l]) =>
+        `<option value="${k}" ${k === d.dish.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <p class="hint tight">Ingredientes de uma porção, com tudo o que vai no preparo, como margarina e óleo:</p>`
+    : `<div class="two meta"><label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
       `<option value="${k}" ${k === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label>Quando<input type="datetime-local" name="when" value="${d.when}" max="${localInput(new Date(Date.now() + 6e4))}"></label></div>
+      <label>Quando<input type="datetime-local" name="when" value="${d.when}" max="${localInput(new Date(Date.now() + 6e4))}"></label></div>${d.from ? `
+      <fieldset class="portion"><legend>Quanto você comeu</legend>${[[0.5, "Meia"], [1, "1 porção"], [1.5, "1 e meia"], [2, "2 porções"]].map(([k, l]) =>
+        `<button type="button" data-portion="${k}" aria-pressed="${k === d.factor}">${l}</button>`).join("")}</fieldset>
+      ${d.from.prep ? `<details class="prep"><summary>Modo de preparo</summary><p>${esc(d.from.prep)}</p></details>` : ""}` : ""}`}
     <ol class="items">${d.items.map((i, n) => `<li data-n="${n}">
       <label class="wide">Alimento<input data-f="name" maxlength="120" list="foods" autocomplete="off" value="${esc(i.name)}"></label>
       <label>Gramas<input data-f="grams" inputmode="decimal" value="${esc(i.grams)}"></label>
@@ -522,8 +602,11 @@ function drawReview() {
     </li>`).join("")}</ol>
     <datalist id="foods">${foods.map((f) => `<option value="${esc(f.name)}"></option>`).join("")}</datalist>
     <button type="button" class="link" id="add">+ Adicionar alimento</button>
+    ${d.dish ? `<label>Modo de preparo<textarea name="prep" rows="3" maxlength="1500" placeholder="Ex.: derreta a margarina, frite o ovo e monte no pão aquecido.">${esc(d.dish.prep)}</textarea></label>
+      ${d.dish.id ? `<button type="button" class="link danger" id="del-dish">Apagar prato</button>` : ""}`
+    : d.from ? "" : `<button type="button" class="link" id="to-dish">Guardar como prato pronto</button>`}
     <p class="status" id="preview" aria-live="polite"></p>
-    <div class="save"><p>Total <b id="total"></b></p><button class="primary">Salvar refeição</button></div></form>`;
+    <div class="save"><p>Total <b id="total"></b></p><button class="primary">${d.dish ? "Salvar prato" : "Salvar refeição"}</button></div></form>`;
   drawTotal();
 }
 /** Quanto já foi comido no dia da refeição, para simular o total antes de salvar. */
@@ -552,7 +635,11 @@ function useSwap(select) {
   keepMeta();
   drawReview();
 }
-const keepMeta = () => { const f = $("#review"); draft.kind = f.kind.value; draft.when = f.when.value; };
+const keepMeta = () => {
+  const f = $("#review");
+  if (draft.dish) Object.assign(draft.dish, { name: f.dish_name.value, kind: f.kind.value || null, prep: f.prep.value });
+  else { draft.kind = f.kind.value; draft.when = f.when.value; }
+};
 const drawTotal = () => {
   const total = draft.items.reduce((t, i) => t + (num(i.kcal) || 0), 0);
   $("#total").textContent = `${nf(total)} kcal`;
@@ -594,12 +681,14 @@ async function saveReview(form) {
     toast(`Complete nome, gramas e kcal do item ${bad + 1}.`);
     return form.querySelector(`[data-n="${bad}"] input`).focus();
   }
+  const clean = items.map(({ raw, ...i }) => i);
+  if (draft.dish) return saveDish(form, clean);
   const when = new Date(form.when.value);
   if (isNaN(when)) return toast("Informe a data e a hora.");
   await busy($(".primary", form), async () => {
     await store.saveMeal({
       kind: form.kind.value, source: draft.source, eaten_at: when.toISOString(),
-      items: items.map(({ raw, ...i }) => i),
+      items: clean,
     });
     sheet.close();
     day = when; tab = "hoje"; who = me; insight = null;
@@ -999,6 +1088,17 @@ document.addEventListener("click", async (e) => {
     else if (b.dataset.auth) { authMode = b.dataset.auth; drawAuth(); }
     else if (b.hasAttribute("data-close")) sheet.close();
     else if (b.id === "manual") openReview("manual", [blank()]);
+    else if (b.dataset.dish) useDish(b.dataset.dish);
+    else if (b.dataset.dishEdit) openDish(dishes.find((d) => d.id === b.dataset.dishEdit));
+    else if (b.dataset.portion) setPortion(Number(b.dataset.portion));
+    else if (b.id === "all-dishes") openDishes();
+    else if (b.id === "new-dish") openDish();
+    else if (b.id === "to-dish") { keepMeta(); openDish({ kind: draft.kind }, draft.items); }
+    else if (b.id === "del-dish") {
+      if (await ask("Apagar prato?", "Ele sai da lista dos dois. As refeições já registradas não mudam.", "Apagar")) {
+        await store.deleteDish(draft.dish.id); dishes = await store.dishes(); openDishes();
+      }
+    }
     else if (b.id === "add") { keepMeta(); draft.items.push(blank()); drawReview(); sheet.querySelector("li:last-child input").focus(); }
     else if (b.dataset.remove) { keepMeta(); draft.items.splice(b.dataset.remove, 1); drawReview(); }
     else if (b.dataset.del) {
@@ -1029,7 +1129,7 @@ document.addEventListener("change", (e) => {
   if (t.id === "label-photo" && t.files[0]) readLabel(t);
   if (t.id === "swap-food") { swap = { id: t.value, grams: foods.find((f) => f.id === t.value).unit_grams ?? 100 }; draw(); }
   if (t.dataset.use) useSwap(t);
-  if (t.name === "kind" && t.form?.id === "review") {
+  if (t.name === "kind" && t.form?.id === "review" && !draft.dish) {
     // Mudou a refeição: o horário acompanha.
     t.form.when.value = localInput(mealTime(t.value, new Date(t.form.when.value || Date.now())));
     keepMeta();
@@ -1046,7 +1146,7 @@ try {
     if (event === "PASSWORD_RECOVERY") { me = u.id; authMode = "nova"; return drawAuth(); }
     if (authMode === "nova" && u) return;
     if (!u) {
-      me = who = insight = null; chat = []; members = []; foods = []; pantry = []; people = {}; tab = "hoje"; authMode = "entrar";
+      me = who = insight = null; chat = []; members = []; foods = []; pantry = []; dishes = []; people = {}; tab = "hoje"; authMode = "entrar";
       if (sheet.open) sheet.close();
       return drawAuth();
     }
