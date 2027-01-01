@@ -144,6 +144,9 @@ function demoStore() {
         summary: "Texto de exemplo: na demonstração, a IA não é consultada.",
         points: ["Aqui aparecem a constância dos registros e a proteína da semana.", "E trocas possíveis com os alimentos da lista da casa."],
       };
+      if (mode === "ask") return { answer: "Resposta de exemplo: na demonstração, a IA não é consultada. No app, ela monta a refeição com a sua meta, o que você comeu hoje e a despensa.",
+        options: [{ meal: "jantar", title: "Cuscuz com ovo (exemplo)", tip: "Cozinhe o ovo enquanto o cuscuz fica no vapor.",
+          items: [{ food: "Cuscuz de milho cozido", grams: 150 }, { food: "Ovo de galinha cozido", grams: 100 }, { food: "Cenoura cozida", grams: 80 }] }] };
       if (mode === "suggest") return { options: suggest.meals.map(({ meal }) => ({
         meal, title: "Cuscuz com ovo (exemplo)", tip: "Na demonstração, a IA não é consultada e o prato é sempre este.",
         items: [{ food: "Cuscuz de milho cozido", grams: 150 }, { food: "Ovo de galinha cozido", grams: 100 }] })) };

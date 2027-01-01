@@ -114,3 +114,11 @@ test("gravação: transcreve e segue como relato; áudio falso é recusado", asy
   assert.equal((await setup({ transcribe: async () => Response.json({ text: " " }) }).post({ mode: "audio", audio: WEBM })).status, 422);
   assert.equal(calls.length, 1);
 });
+
+test("pergunta: devolve a resposta e recusa pedido vazio", async () => {
+  const { post } = setup({ openai: async () => answer({ answer: " Pode sim. ", options: [
+    { meal: "cafe", title: "A", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Cuscuz", grams: 120 }, { food: "Inventado", grams: 1 }] }] }) });
+  const out = await (await post({ mode: "ask", ask: { question: "monte um café" }, names: ["Ovo", "Cuscuz"] })).json();
+  assert.deepEqual([out.answer, out.options[0].items.length], ["Pode sim.", 2]);
+  assert.equal((await post({ mode: "ask" })).status, 400);
+});

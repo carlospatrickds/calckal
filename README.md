@@ -9,6 +9,7 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 - Alergias por pessoa: um filtro por palavras no app (`public/allergy.js`) tira os itens das trocas e sugestões e avisa nos registros. Não lê ingredientes nem contaminação cruzada.
 - Resto do dia: o que sobrou da meta é dividido entre as refeições que faltam, cada uma entre 60% e 150% do tamanho normal.
 - Sugestão de refeição: a IA combina o que há na despensa com o que a pessoa costuma comer naquela refeição (últimos 30 dias), e o app ajusta as porções à meta de cada um.
+- Pedidos livres à IA ("monte um café da manhã com o que temos"): ela escolhe os alimentos, o app calcula as porções pela meta e filtra alergias. A conversa não é salva.
 - Resumo de 7 dias calculado pelo app; a IA só comenta os números.
 - IA (OpenAI, via Supabase Edge Function) para foto de refeição, rótulo e leitura da semana. Nenhuma foto é guardada no Supabase.
 
@@ -65,7 +66,7 @@ São escolhas conservadoras de projeto. Peça a revisão de um nutricionista ant
 
 ## Limite de uso
 
-São 20 usos de IA (foto, gravação, relato, rótulo, despensa, sugestão ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
+São 20 usos de IA (foto, gravação, relato, rótulo, despensa, sugestão, pergunta ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
 
 ## Antes de abrir ao público
 

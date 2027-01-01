@@ -182,6 +182,7 @@ async function viewDay() {
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
       .map(([k, l]) => `<div><dt>${l}</dt><dd>${nf(sum(items, k))} g</dd></div>`).join("")}</dl>
     ${mine && isToday && r?.target ? restHtml(meals, r.target) : ""}
+    ${mine && isToday ? `<button class="secondary ask-btn" id="ask">Pedir uma ideia à IA</button>` : ""}
     ${mine ? alertsHtml(r) : ""}
     ${meals.length ? `<ul class="meals">${meals.map((m) => `<li>
         <i class="dot ${m.kind}"></i>
@@ -245,22 +246,33 @@ async function suggest(f) {
     } });
     if (!f.isConnected) return;
     if (!options.length) throw new Error("Não consegui montar uma sugestão agora. Tente de novo.");
-    const safe = options.filter((o) => safeForMe([o.title, o.tip, ...o.items.map((i) => i.food)].join(" | ")));
+    const safe = options.filter(isSafeOption);
     if (!safe.length) throw new Error("As sugestões continham algo da sua lista de alergias e foram descartadas. Tente de novo.");
-    f.options = safe.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget[o.meal]) }));
-    const extra = sum(f.options.flatMap((o) => o.items), "kcal") + sum(eaten, "kcal");
-    $("#options").innerHTML = f.options.map((o, n) => `<section class="option">${kinds.length > 1 ? `<small>${KINDS[o.meal]}</small>` : ""}
-      <h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
-      <p>${o.items.map((i) => `${nf(i.grams)} g de ${esc(i.food.name)}`).join(", ")}. ${nf(sum(o.items, "protein_g"))} g de proteína.</p>
-      <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar quando comer</button></section>`).join("")
+    const fitted = safe.map((o) => fitOption(o, budget[o.meal]));
+    const extra = sum(fitted.flatMap((o) => o.items), "kcal") + sum(eaten, "kcal");
+    proposals = [];
+    $("#options").innerHTML = fitted.map((o) => proposalHtml(o, kinds.length > 1)).join("")
       + (pick === "dia" ? `<p class="status">O dia fecharia em cerca de <b>${nf(Math.round(extra / 10) * 10)}</b> de ${nf(result(me).target)} kcal.</p>` : "");
   });
 }
+/** Pratos sugeridos na tela; o botão de registrar aponta para a posição nesta lista. */
+let proposals = [];
+function proposalHtml(o, showKind) {
+  const n = proposals.push(o) - 1;
+  const missing = pantry.length ? o.items.filter((i) => !atHome(i.food.id)).map((i) => i.food.name) : [];
+  return `<section class="option">${showKind ? `<small>${KINDS[o.meal]}</small>` : ""}
+    <h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
+    <p>${o.items.map((i) => `${nf(i.grams)} g de ${esc(i.food.name)}`).join(", ")}. ${nf(sum(o.items, "protein_g"))} g de proteína.</p>
+    ${missing.length ? `<p class="missing">Não está na despensa: ${esc(missing.join(", "))}.</p>` : ""}
+    <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar quando comer</button></section>`;
+}
+const isSafeOption = (o) => safeForMe([o.title, o.tip, ...o.items.map((i) => i.food)].join(" | "));
+const fitOption = (o, budget) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget) });
 function useOption(n) {
-  const f = $("#suggest-form");
+  const o = proposals[n];
   day = new Date();
-  openReview("manual", f.options[n].items.map(({ food, ...i }) => ({ ...i, name: food.name })));
-  draft.kind = f.options[n].meal;
+  openReview("manual", o.items.map(({ food, ...i }) => ({ ...i, name: food.name })));
+  draft.kind = o.meal;
   drawReview();
 }
 async function shrink(file, max = 1024) {
@@ -293,6 +305,58 @@ async function tellMeal(f) {
     openReview("manual", fromTable(r.items), r.notes, true);
   });
 }
+/* ---------- perguntas ---------- */
+let chat = []; // { q, a, options }; fica só na memória, não é salvo
+const EXAMPLES = ["Monte um café da manhã com o que temos em casa", "O que posso jantar hoje?", "Posso trocar o pão por tapioca?"];
+function openAsk() {
+  proposals = [];
+  sheet.innerHTML = `<div class="sheet-head"><h1>Pedir à IA</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
+    <div id="chat" aria-live="polite">${chat.map(({ q, a, options }) => `<p class="q">${esc(q)}</p><p class="a">${esc(a)}</p>${answerWarning(a)}${options.map((o) => proposalHtml(o, true)).join("")}`).join("")
+      || `<div class="examples">${EXAMPLES.map((e) => `<button class="link" data-example="${e}">${e}</button>`).join("")}</div>`}</div>
+    <form id="ask-form" class="tell"><label>Peça uma refeição ou pergunte algo<textarea name="question" rows="2" maxlength="500" required></textarea></label>
+      <button class="primary" data-busy="Pensando…">Enviar</button></form>
+    <p class="hint">A IA vê sua meta, o que você registrou, a despensa e suas alergias. Ela pode errar e não substitui um profissional. A conversa não fica salva.</p>`;
+  if (!sheet.open) sheet.showModal();
+  if (chat.length) [...sheet.querySelectorAll(".q")].at(-1).scrollIntoView({ block: "start" });
+}
+function answerWarning(text) {
+  const a = allergyIn(text, avoidOf(me));
+  return a ? `<p class="allergy">Atenção: a resposta cita algo da sua lista de alergias (${esc(a)}). Não coma isso.</p>` : "";
+}
+async function askContext() {
+  const now = new Date(), target = result(me)?.target ?? null;
+  const log = await store.meals(me, atMidnight(now, -30), atMidnight(now, 1));
+  const today = log.filter((m) => new Date(m.eaten_at) >= atMidnight(now));
+  const eaten = sum(today.flatMap((m) => m.meal_items), "kcal"), w = await week(me);
+  return { today, eaten, context: {
+    time: now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), target,
+    eaten: { kcal: Math.round(eaten), protein_g: Math.round(sum(today.flatMap((m) => m.meal_items), "protein_g")),
+      meals: today.map((m) => ({ meal: KINDS[m.kind], items: m.meal_items.map((i) => `${i.name}, ${nf(i.grams)} g, ${nf(i.kcal)} kcal`) })) },
+    rest: target ? splitRest(left(today), target, eaten) : null,
+    week: { days_logged: w.logged, avg_kcal: w.kcal, avg_protein_g: w.protein_g },
+    usual: Object.fromEntries(Object.keys(KINDS).map((k) => [KINDS[k], habits(log, k, now).usual.slice(0, 6).map((u) => u.food)])),
+    pantry: homeFoods().slice(0, 60).map((f) => f.name), avoid: avoidOf(me),
+    foods: foods.filter((f) => safeForMe(f.name)).slice(0, 120).map((f) => `${f.name}: ${nf(f.kcal)} kcal, ${nf(f.protein_g, 1)} g`),
+  } };
+}
+async function askAI(f) {
+  const question = f.question.value.trim(), asker = me;
+  if (question.length < 3) return toast("Escreva sua pergunta.");
+  await busy($(".primary", f), async () => {
+    const { today, eaten, context } = await askContext();
+    const history = chat.slice(-3).map(({ q, a, options }) => ({ question: q, answer: a, dishes: options.map((o) => o.title) }));
+    const r = await store.ai({ mode: "ask", ask: { question, history, context },
+      names: foods.filter((x) => safeForMe(x.name)).map((x) => x.name) });
+    if (me !== asker) return;
+    const target = context.target;
+    const options = target ? r.options.filter(isSafeOption).map((o) =>
+      fitOption(o, splitRest([...new Set([...left(today), o.meal])], target, eaten)[o.meal])) : [];
+    const dropped = r.options.length > 0 && !options.length && target;
+    chat.push({ q: question, a: dropped ? "A sugestão continha algo da sua lista de alergias e foi descartada. Pergunte de novo." : r.answer, options });
+    if (f.isConnected) openAsk();
+  });
+}
+
 /* ---------- gravador ---------- */
 const MAX_SECONDS = 120;
 let rec = null; // { media, stream, chunks, seconds, timer, state }
@@ -820,6 +884,8 @@ document.addEventListener("click", async (e) => {
   try {
     if (b.dataset.tab) { tab = b.dataset.tab; who = me; if (tab === "hoje") day = new Date(); await draw(); scrollTo(0, 0); }
     else if (b.dataset.who) { who = b.dataset.who; await draw(); }
+    else if (b.id === "ask") openAsk();
+    else if (b.dataset.example) { const t = $("#ask-form").question; t.value = b.dataset.example; t.focus(); }
     else if (b.id === "rec-start") await startRecorder();
     else if (b.id === "rec-pause") pauseRecorder();
     else if (b.id === "rec-stop") await finishRecorder();
@@ -856,7 +922,7 @@ document.addEventListener("click", async (e) => {
   } catch (err) { toast(err.message); }
 });
 document.addEventListener("submit", (e) => {
-  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, tell: tellMeal, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
+  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, tell: tellMeal, "ask-form": askAI, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
   if (!run) return;
   e.preventDefault();
   run(e.target);
@@ -884,7 +950,7 @@ try {
     if (event === "PASSWORD_RECOVERY") { me = u.id; authMode = "nova"; return drawAuth(); }
     if (authMode === "nova" && u) return;
     if (!u) {
-      me = who = insight = null; members = []; foods = []; pantry = []; people = {}; tab = "hoje"; authMode = "entrar";
+      me = who = insight = null; chat = []; members = []; foods = []; pantry = []; people = {}; tab = "hoje"; authMode = "entrar";
       if (sheet.open) sheet.close();
       return drawAuth();
     }
