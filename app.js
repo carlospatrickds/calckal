@@ -177,7 +177,8 @@ async function viewDay() {
       <button class="icon" data-day="-1" aria-label="Dia anterior">‹</button><h1>${label}</h1>
       <button class="icon" data-day="1" aria-label="Próximo dia" ${isToday ? "disabled" : ""}>›</button>
     </header>
-    ${mine && isToday ? `<button class="primary ask-btn" id="ask">Pedir uma ideia à IA</button>` : ""}
+    ${mine && isToday ? `<button class="primary ask-btn" id="ask">Pedir uma ideia à IA</button>
+      <button class="secondary ask-btn" id="pantry">${pantryLabel()}</button>` : ""}
     ${planHtml(r)}
     ${plate(meals, r?.target)}
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
@@ -648,6 +649,7 @@ async function saveWeight(f) {
 }
 
 /* ---------- trocas e alimentos ---------- */
+const pantryLabel = () => (pantry.length ? `Despensa (${pantry.length} ${pantry.length === 1 ? "item" : "itens"})` : "Preencher a despensa");
 const atHome = (foodId) => pantry.some((p) => p.food_id === foodId);
 const foodOptions = (cur) => Object.entries(GROUPS).map(([g, label]) => {
   const list = foods.filter((f) => f.groups[0] === g);
@@ -666,11 +668,13 @@ function swapList() {
 }
 async function viewSwaps() {
   if (!foods.some((f) => f.id === swap.id)) swap.id = (foodByName("Arroz branco cozido") ?? foods[0])?.id ?? null;
-  return `<header><h1>Trocas</h1></header>
+  return `<header><h1>Despensa</h1></header>
+    <p class="hint tight">O que vocês têm em casa. As ideias da IA saem daqui.</p>
+    <button class="primary" id="pantry">${pantryLabel()}</button>
+    <header class="next"><h1>Trocas</h1></header>
     <div class="card two meta rev"><label>Alimento<select id="swap-food">${foodOptions(swap.id)}</select></label>
       <label>Gramas<input id="swap-grams" inputmode="decimal" value="${esc(swap.grams)}"></label></div>
     <div id="swap-list">${swapList()}</div>
-    <button class="secondary" id="pantry">Despensa (${pantry.length} ${pantry.length === 1 ? "item" : "itens"})</button>
     <button class="link center-btn" data-food="">Cadastrar alimento</button>
     ${swap.id ? `<button class="link center-btn" data-food="${esc(swap.id)}">Editar o alimento escolhido</button>` : ""}`;
 }
