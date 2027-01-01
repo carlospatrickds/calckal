@@ -47,7 +47,7 @@ function drawAuth() {
   main.innerHTML = `<form class="auth" id="auth">
     <h1>${text[0]}</h1>
     ${authMode !== "nova" ? `<label>E-mail<input name="email" type="email" autocomplete="email" required></label>` : ""}
-    ${authMode !== "recuperar" ? `<label>Senha<input name="password" type="password" minlength="8" required
+    ${authMode !== "recuperar" ? `<label>Senha<input name="password" type="password" ${authMode === "nova" ? `minlength="8"` : ""} required
       autocomplete="${authMode === "entrar" ? "current-password" : "new-password"}"></label>` : ""}
     <button class="primary" data-busy="Aguarde…">${text[1]}</button>
     ${authMode === "entrar"
