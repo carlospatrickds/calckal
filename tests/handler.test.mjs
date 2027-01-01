@@ -79,7 +79,8 @@ test("semana: envia só o resumo, sem imagem, e limita o tamanho", async () => {
 
 test("despensa: só aceita correspondência que exista na lista", async () => {
   const items = [{ name: "Arroz Tio X", quantity: "2 kg", food: "Arroz branco cozido" }, { name: "Cuscuz", quantity: "", food: "Inventado" }, { name: " ", quantity: "", food: "" }];
-  const r = await setup({ openai: async () => answer({ items }) }).post({ mode: "pantry", image: JPEG, foods: ["Arroz branco cozido"] });
+  const sent = [...items.map((i) => ({ ...i, type: "alimento" })), { name: "Detergente", type: "outro", quantity: "2", food: "" }];
+  const r = await setup({ openai: async () => answer({ items: sent }) }).post({ mode: "pantry", image: JPEG, foods: ["Arroz branco cozido"] });
   assert.deepEqual((await r.json()).items, [items[0], { ...items[1], food: "" }]);
 });
 

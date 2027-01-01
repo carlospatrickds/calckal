@@ -95,15 +95,22 @@ const PANTRY_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "quantity", "food"],
-        properties: { name: { type: "string" }, quantity: { type: "string" }, food: { type: "string" } },
+        required: ["name", "type", "quantity", "food"],
+        properties: {
+          name: { type: "string" },
+          type: { type: "string", enum: ["alimento", "outro"] },
+          quantity: { type: "string" },
+          food: { type: "string" },
+        },
       },
     },
   },
 };
 
 const PANTRY_PROMPT = `Você lê a tela de um app de despensa, uma lista de compras ou a foto de uma despensa.
-Liste só alimentos e bebidas, um por item, sem repetir; ignore limpeza, higiene, menus e botões do app.
+Liste os produtos, um por item, sem repetir; ignore menus, títulos, categorias e botões do app.
+"type": "alimento" só para comida, bebida, tempero e ingrediente de cozinha para pessoas; "outro" para limpeza, higiene,
+remédio, suplemento, ração, descartáveis, pilhas, utensílios e qualquer coisa que não se come. Na dúvida, "outro".
 "name": nome curto do produto em português, com a marca se aparecer. "quantity": a quantidade como aparece, ou "".
 "food": o nome EXATO da lista recebida que corresponde ao produto depois de preparado (arroz cru corresponde a
 "Arroz branco cozido"), ou "" se não houver correspondência clara. Ignore itens marcados como zerados ou em falta.
@@ -388,7 +395,7 @@ export function createHandler(deps: Deps) {
         return reply(200, { options, remaining });
       }
       if (mode === "pantry") {
-        const items = out.items.slice(0, 100).map((i: any) => ({
+        const items = out.items.filter((i: any) => i.type === "alimento").slice(0, 100).map((i: any) => ({
           name: String(i.name).trim().slice(0, 120),
           quantity: String(i.quantity).trim().slice(0, 40),
           food: foods.includes(i.food) ? i.food : "",
