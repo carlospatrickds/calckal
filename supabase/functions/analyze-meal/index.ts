@@ -31,4 +31,20 @@ Deno.serve(createHandler({
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     }),
+  transcribe: (audio, filename) => {
+    const form = new FormData();
+    form.append("file", audio, filename);
+    form.append("model", Deno.env.get("OPENAI_TRANSCRIBE_MODEL") ?? "gpt-transcribe");
+    form.append("prompt", "Uma pessoa do Nordeste do Brasil conta o que comeu e as quantidades.");
+    form.append("languages[]", "pt");
+    for (const k of ["macaxeira", "cuscuz", "jerimum", "cará", "queijo coalho", "requeijão", "tapioca", "charque"]) {
+      form.append("keywords[]", k);
+    }
+    return fetch("https://api.openai.com/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${Deno.env.get("OPENAI_API_KEY")}` },
+      body: form,
+      signal: AbortSignal.timeout(60_000),
+    });
+  },
 }));

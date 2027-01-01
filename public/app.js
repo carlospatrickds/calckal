@@ -1,4 +1,4 @@
-import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, habits, mealBudget, planStatus, portion, suitable, summarize } from "./calc.js";
+import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, habits, mealsLeft, planStatus, portion, splitRest, suitable, summarize } from "./calc.js";
 import { createStore, dayKey, isDemo } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -95,7 +95,7 @@ async function draw() {
   document.querySelectorAll("nav [data-tab]").forEach((b) =>
     b.toggleAttribute("aria-current", b.dataset.tab === tab));
   const html = await { hoje: viewDay, evolucao: viewProgress, trocas: viewSwaps, perfil: viewProfile }[tab]();
-  if (id === drawId) main.innerHTML = html;
+  if (id === drawId) { main.innerHTML = html; previewPlan(); }
 }
 const result = (id) => {
   const { profile, weights } = people[id];
@@ -137,6 +137,30 @@ function plate(meals, target) {
   </section>
   ${target && total ? `<p class="status">${diff >= 0 ? `${nf(diff)} kcal até a estimativa do dia` : `${nf(-diff)} kcal acima da estimativa. Um dia isolado muda pouco.`}</p>` : ""}`;
 }
+/* Refeições que a pessoa avisou que vai pular hoje. Vale só neste aparelho e só por hoje. */
+const skipKey = () => `skip:${me}:${dayKey()}`;
+let skipMemory = {};
+function skipped() {
+  try { return JSON.parse(localStorage.getItem(skipKey()) ?? "[]"); } catch { return skipMemory[skipKey()] ?? []; }
+}
+function setSkipped(list) {
+  skipMemory = { [skipKey()]: list };
+  try {
+    Object.keys(localStorage).filter((k) => k.startsWith("skip:") && !k.endsWith(dayKey())).forEach((k) => localStorage.removeItem(k));
+    localStorage.setItem(skipKey(), JSON.stringify(list));
+  } catch { /* sem armazenamento: fica só na memória */ }
+}
+const left = (meals) => mealsLeft(meals.map((m) => m.kind), guessKind()).filter((k) => !skipped().includes(k));
+function restHtml(meals, target) {
+  const kinds = left(meals);
+  const undo = skipped().length ? `<button class="link" id="unskip">Desfazer: vou comer ${skipped().map((k) => KINDS[k].toLowerCase()).join(" e ")}</button>` : "";
+  if (!kinds.length) return undo;
+  const rest = splitRest(kinds, target, sum(meals.flatMap((m) => m.meal_items), "kcal"));
+  return `<section class="card rest"><h2>Para o resto do dia</h2><ul>${kinds.map((k) =>
+    `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><b>cerca de ${nf(rest[k])} kcal</b>
+      <button class="link" data-skip="${k}">Não vou comer</button></li>`).join("")}</ul>
+    <button class="secondary" id="suggest-day">Sugerir refeições</button>${undo}</section>`;
+}
 async function viewDay() {
   const meals = await store.meals(who, atMidnight(day), atMidnight(day, 1));
   const r = result(who), mine = who === me;
@@ -151,6 +175,7 @@ async function viewDay() {
     ${plate(meals, r?.target)}
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
       .map(([k, l]) => `<div><dt>${l}</dt><dd>${nf(sum(items, k))} g</dd></div>`).join("")}</dl>
+    ${mine && isToday && r?.target ? restHtml(meals, r.target) : ""}
     ${mine ? alertsHtml(r) : ""}
     ${meals.length ? `<ul class="meals">${meals.map((m) => `<li>
         <i class="dot ${m.kind}"></i>
@@ -165,52 +190,69 @@ async function viewDay() {
 const sheet = $("#sheet");
 function openStart() {
   draft = null;
+  endRecorder();
   sheet.innerHTML = `<div class="sheet-head"><h1>Registrar refeição</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
     <label class="photo"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
       <span>A IA sugere os alimentos e você confere</span></label>
-    <button class="secondary" id="manual">Digitar os alimentos</button>
+    <div id="recorder">${recorderHtml()}</div>
+    <form id="tell" class="tell"><label>Ou escreva o que comeu<textarea name="text" rows="2" maxlength="800" placeholder="Ex.: 2 pães com ovo e um copo de café com leite"></textarea></label>
+      <button class="secondary" data-busy="Calculando…">Calcular</button></form>
+    <button class="link center-btn" id="manual">Escolher os alimentos na lista</button>
     ${result(me)?.target ? `<button class="link center-btn" id="suggest">Sugerir com o que temos em casa</button>` : ""}
-    <p class="hint">A foto é reduzida no aparelho e enviada à OpenAI só para a análise. Ela não é guardada neste app.
+    <p class="hint">Foto, gravação e texto vão para a OpenAI só para a análise. Foto e gravação não são guardadas neste app.
       Evite fotos com rostos ou documentos.</p>`;
   if (!sheet.open) sheet.showModal();
 }
 /* sugestão: a IA combina alimentos da despensa e o app calcula as porções */
 const homeFoods = () => foods.filter((f) => atHome(f.id));
-function openSuggest() {
+async function openSuggest(whole) {
+  const kinds = left(await store.meals(me, atMidnight(new Date()), atMidnight(new Date(), 1)));
   const enough = homeFoods().length >= 2;
   sheet.innerHTML = `<form id="suggest-form"><div class="sheet-head"><h1>O que comer?</h1>
       <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
-    ${enough ? `<label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
-      `<option value="${k}" ${k === guessKind() ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <p class="hint">Leva em conta o que você costuma comer nessa refeição, a despensa e a sua meta.</p>
+    ${enough ? `<label>Sugerir para<select name="kind">
+        ${kinds.length > 1 ? `<option value="dia">O resto do dia (${kinds.map((k) => KINDS[k].toLowerCase()).join(" e ")})</option>` : ""}
+        ${Object.entries(KINDS).map(([k, l]) => `<option value="${k}" ${k === (whole && kinds.length > 1 ? "" : kinds[0] ?? guessKind()) ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <p class="hint">Leva em conta o que você já comeu hoje, o que costuma comer em cada refeição, a despensa e a sua meta.</p>
       <button class="primary" data-busy="Pensando…">Ver sugestões</button><div id="options"></div>`
     : `<p class="empty">Coloque pelo menos dois alimentos com dados nutricionais na despensa.</p>
       <button type="button" class="secondary" id="pantry">Abrir despensa</button>`}</form>`;
+  if (!sheet.open) sheet.showModal();
 }
 async function suggest(f) {
-  const kind = f.kind.value, now = new Date();
+  const now = new Date(), pick = f.kind.value;
   await busy($(".primary", f), async () => {
     const log = await store.meals(me, atMidnight(now, -30), atMidnight(now, 1));
-    const eaten = log.filter((m) => new Date(m.eaten_at) >= atMidnight(now)).flatMap((m) => m.meal_items);
-    const budget = mealBudget(kind, result(me).target, sum(eaten, "kcal"));
-    const { usual, recent } = habits(log, kind, now);
-    const choices = suitable(homeFoods(), kind, usual);
-    if (choices.length < 2) throw new Error("A despensa tem poucos alimentos para essa refeição. Inclua mais alguns.");
-    const { options } = await store.ai({ mode: "suggest", suggest: { meal: KINDS[kind], kcal: budget, foods: choices.slice(0, 120).map((x) => x.name), usual, recent } });
+    const todayMeals = log.filter((m) => new Date(m.eaten_at) >= atMidnight(now));
+    const eaten = todayMeals.flatMap((m) => m.meal_items), pending = left(todayMeals);
+    // Uma refeição só: ela divide o saldo com as outras que ainda faltam.
+    const kinds = pick === "dia" ? pending : [pick];
+    const budget = splitRest([...new Set([...pending, ...kinds])], result(me).target, sum(eaten, "kcal"));
+    const plan = kinds.map((kind) => {
+      const { usual } = habits(log, kind, now);
+      return { meal: kind, kcal: budget[kind], usual, foods: suitable(homeFoods(), kind, usual).slice(0, 80).map((x) => x.name) };
+    }).filter((m) => m.foods.length >= 2);
+    if (!plan.length) throw new Error("A despensa tem poucos alimentos para isso. Inclua mais alguns.");
+    const { options } = await store.ai({ mode: "suggest", suggest: {
+      meals: plan, recent: habits(log, "", now).recent,
+      today: todayMeals.map((m) => ({ meal: m.kind, foods: m.meal_items.map((i) => i.name) })),
+    } });
     if (!f.isConnected) return;
     if (!options.length) throw new Error("Não consegui montar uma sugestão agora. Tente de novo.");
-    f.options = options.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget) }));
-    f.picked = kind;
-    $("#options").innerHTML = f.options.map((o, n) => `<section class="option"><h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
+    f.options = options.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget[o.meal]) }));
+    const extra = sum(f.options.flatMap((o) => o.items), "kcal") + sum(eaten, "kcal");
+    $("#options").innerHTML = f.options.map((o, n) => `<section class="option">${kinds.length > 1 ? `<small>${KINDS[o.meal]}</small>` : ""}
+      <h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
       <p>${o.items.map((i) => `${nf(i.grams)} g de ${esc(i.food.name)}`).join(", ")}. ${nf(sum(o.items, "protein_g"))} g de proteína.</p>
-      <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar esta</button></section>`).join("");
+      <p class="hint">${esc(o.tip)}</p><button type="button" class="secondary" data-option="${n}">Registrar quando comer</button></section>`).join("")
+      + (pick === "dia" ? `<p class="status">O dia fecharia em cerca de <b>${nf(Math.round(extra / 10) * 10)}</b> de ${nf(result(me).target)} kcal.</p>` : "");
   });
 }
 function useOption(n) {
   const f = $("#suggest-form");
   day = new Date();
   openReview("manual", f.options[n].items.map(({ food, ...i }) => ({ ...i, name: food.name })));
-  draft.kind = f.picked;
+  draft.kind = f.options[n].meal;
   drawReview();
 }
 async function shrink(file, max = 1024) {
@@ -228,6 +270,109 @@ async function shrink(file, max = 1024) {
   ctx.drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.8);
 }
+/** A IA diz o que é e quanto pesa; as calorias vêm da tabela da casa sempre que o alimento está nela. */
+const fromTable = (items) => items.map((i) => {
+  const f = i.food && foodByName(i.food);
+  return f && i.grams > 0 ? { ...i, name: f.name, ...portion(f, i.grams) } : i;
+});
+async function tellMeal(f) {
+  const text = f.elements.text.value.trim();
+  if (text.length < 3) return toast("Conte o que você comeu.");
+  await busy($("button", f), async () => {
+    const r = await store.ai({ mode: "text", text, foods: foods.map((x) => x.name) });
+    if (!f.isConnected) return;
+    if (!r.items.length) throw new Error("Não entendi quais alimentos foram. Tente dizer de outro jeito.");
+    openReview("manual", fromTable(r.items), r.notes, true);
+  });
+}
+/* ---------- gravador ---------- */
+const MAX_SECONDS = 120;
+let rec = null; // { media, stream, chunks, seconds, timer, state }
+const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+function recorderHtml() {
+  if (!rec) return `<button class="secondary" id="rec-start"><i class="rec-dot"></i>Gravar o que comi</button>`;
+  if (rec.state === "sending") return `<p class="rec-box" role="status">Ouvindo a gravação…</p>`;
+  const paused = rec.state === "paused";
+  return `<div class="rec-box"><p><i class="rec-dot ${paused ? "" : "live"}"></i>${paused ? "Pausado" : "Gravando"}
+      <b id="rec-time">${clock(rec.seconds)}</b><small>de ${clock(MAX_SECONDS)}</small></p>
+    <div class="two"><button class="secondary" id="rec-pause">${paused ? "Continuar" : "Pausar"}</button>
+      <button class="primary" id="rec-stop">Finalizar</button></div>
+    <button class="link center-btn" id="rec-cancel">Descartar</button></div>`;
+}
+const drawRecorder = () => { const box = $("#recorder"); if (box) box.innerHTML = recorderHtml(); };
+function endRecorder() {
+  if (!rec) return;
+  clearInterval(rec.timer);
+  rec.media.onstop = null;
+  if (rec.media.state !== "inactive") rec.media.stop();
+  rec.stream.getTracks().forEach((t) => t.stop()); // desliga o microfone
+  rec = null;
+}
+async function startRecorder() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    throw new Error(e.name === "NotAllowedError" ? "O microfone está bloqueado. Libere nas permissões do navegador ou escreva o que comeu."
+      : "Não consegui usar o microfone. Você pode escrever o que comeu.");
+  }
+  if (!sheet.open || !$("#recorder") || rec) return stream.getTracks().forEach((t) => t.stop());
+  const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported(t));
+  const media = new MediaRecorder(stream, { mimeType: type, audioBitsPerSecond: 32000 });
+  rec = { media, stream, type, chunks: [], seconds: 0, state: "recording" };
+  media.ondataavailable = (e) => { if (e.data.size) rec?.chunks.push(e.data); };
+  media.start(1000);
+  rec.timer = setInterval(() => {
+    if (rec.state !== "recording") return;
+    rec.seconds += 1;
+    const t = $("#rec-time");
+    if (t) t.textContent = clock(rec.seconds);
+    if (rec.seconds >= MAX_SECONDS) { toast("Chegou ao limite de 2 minutos."); finishRecorder(); }
+  }, 1000);
+  drawRecorder();
+}
+function pauseRecorder() {
+  const resume = rec.state === "paused";
+  resume ? rec.media.resume() : rec.media.pause();
+  rec.state = resume ? "recording" : "paused";
+  drawRecorder();
+}
+async function finishRecorder() {
+  if (!rec || rec.state === "sending") return;
+  const { media, chunks, type, seconds } = rec;
+  clearInterval(rec.timer);
+  if (seconds < 1) { endRecorder(); drawRecorder(); return toast("A gravação ficou curta demais."); }
+  rec.state = "sending";
+  const mine = rec;
+  drawRecorder();
+  try {
+    await new Promise((done) => { media.onstop = done; media.stop(); });
+    mine.stream.getTracks().forEach((t) => t.stop());
+    const audio = await new Promise((done, fail) => {
+      const reader = new FileReader();
+      reader.onload = () => done(reader.result);
+      reader.onerror = () => fail(new Error("Não consegui ler a gravação."));
+      reader.readAsDataURL(new Blob(chunks, { type }));
+    });
+    const r = await store.ai({ mode: "audio", audio, foods: foods.map((f) => f.name) });
+    if (rec !== mine) return; // a pessoa fechou ou descartou
+    rec = null;
+    if (!r.items.length) {
+      drawRecorder();
+      $("#tell").elements.text.value = r.transcript;
+      return toast("Não identifiquei os alimentos. Confira o texto e toque em Calcular.");
+    }
+    openReview("manual", fromTable(r.items), `Você disse: “${r.transcript}” ${r.notes}`, true);
+  } catch (e) {
+    if (rec !== mine) return;
+    rec = null;
+    drawRecorder();
+    toast(e.message);
+  }
+}
+sheet.addEventListener("close", endRecorder);
+document.addEventListener("visibilitychange", () => { if (document.hidden && rec?.state === "recording") pauseRecorder(); });
+
 let analysis = 0;
 async function analyze(file) {
   const id = ++analysis;
@@ -237,10 +382,10 @@ async function analyze(file) {
     if (!current()) return;
     sheet.innerHTML = `<div class="sheet-head"><h1>Analisando a foto…</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
       <img class="shot" alt="Foto enviada" src="${image}"><p class="hint" role="status">Costuma levar alguns segundos.</p>`;
-    const r = await store.ai({ mode: "meal", image });
+    const r = await store.ai({ mode: "meal", image, foods: foods.map((f) => f.name) });
     if (!current()) return;
     if (!r.items.length) { toast("Não encontrei comida nessa foto. Você pode digitar os alimentos."); return openReview("manual", [blank()]); }
-    openReview("foto", r.items, r.notes);
+    openReview("foto", fromTable(r.items), r.notes);
   } catch (e) {
     if (!current()) return;
     toast(e.message);
@@ -254,18 +399,20 @@ function setRate(i) {
   const g = num(i.grams);
   i.rate = g > 0 && i.kcal !== "" ? Object.fromEntries(MACROS.map((k) => [k, num(i[k]) / g])) : null;
 }
-function openReview(source, items, notes = "") {
+function openReview(source, items, notes = "", estimated = source === "foto") {
+  endRecorder();
   items.forEach(setRate);
   const d = dayKey(day) === dayKey() ? new Date() : new Date(atMidnight(day).setHours(12));
-  draft = { source, items, notes, kind: guessKind(d.getHours()), when: localInput(d) };
+  draft = { source, items, notes, estimated, kind: guessKind(d.getHours()), when: localInput(d) };
   drawReview();
 }
 function drawReview() {
   const d = draft;
   sheet.innerHTML = `<form id="review" novalidate>
-    <div class="sheet-head"><h1>${d.source === "foto" ? "Confira antes de salvar" : "Alimentos"}</h1>
+    <div class="sheet-head"><h1>${d.estimated ? "Confira antes de salvar" : "Alimentos"}</h1>
       <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
-    ${d.source === "foto" ? `<p class="alert">Peso e calorias são estimados pela imagem e podem errar bastante. Corrija o que souber.${d.notes ? " " + esc(d.notes) : ""}</p>` : ""}
+    ${d.estimated ? `<p class="status total-plate">Este prato: cerca de <b id="plate-total"></b></p>
+      <p class="alert">O peso é estimado e pode errar bastante, e as calorias vão junto. Corrija o que souber.${d.notes ? " " + esc(d.notes) : ""}</p>` : ""}
     <div class="two meta"><label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
       `<option value="${k}" ${k === d.kind ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label>Quando<input type="datetime-local" name="when" value="${d.when}" max="${localInput(new Date(Date.now() + 6e4))}"></label></div>
@@ -299,7 +446,11 @@ function useSwap(select) {
   drawReview();
 }
 const keepMeta = () => { const f = $("#review"); draft.kind = f.kind.value; draft.when = f.when.value; };
-const drawTotal = () => { $("#total").textContent = `${nf(draft.items.reduce((t, i) => t + (num(i.kcal) || 0), 0))} kcal`; };
+const drawTotal = () => {
+  const total = draft.items.reduce((t, i) => t + (num(i.kcal) || 0), 0);
+  $("#total").textContent = `${nf(total)} kcal`;
+  if (draft.estimated) $("#plate-total").textContent = `${nf(total)} kcal`;
+};
 function editItem(input) {
   const li = input.closest("li");
   const i = draft.items[li.dataset.n];
@@ -573,7 +724,7 @@ async function viewProfile() {
       <div><dt>Metabolismo basal</dt><dd>${nf(r.bmr)}</dd></div><div><dt>Gasto estimado</dt><dd>${nf(r.tdee)}</dd></div>
       <div class="goal"><dt>Meta diária</dt><dd>${r.target ? nf(r.target) : "—"}</dd></div></dl>
       <p class="hint">Em kcal por dia, com o peso mais recente. IMC ${nf(r.bmi, 1)}. O gasto real costuma variar centenas de kcal em torno da fórmula.</p>` : ""}
-      ${alertsHtml(r)}` : ""}
+      ${r.plan && !r.plan.active ? alertsHtml(r) : ""}` : ""}
     <form id="profile" class="card">
       <div class="two"><label>Sexo biológico<select name="sex" required><option value="">Escolha</option>${opt([["F", "Feminino"], ["M", "Masculino"]], p.sex)}</select></label>
       <label>Nascimento<input type="date" name="birth_date" value="${esc(p.birth_date ?? "")}" min="1905-01-01" max="${dayKey()}" required></label></div>
@@ -584,6 +735,7 @@ async function viewProfile() {
       <div class="two" id="goal-plan" ${p.goal === "perder" ? "" : "hidden"}>
         <label>Quantos kg<input name="goal_kg" inputmode="decimal" value="${esc(nf(p.goal_kg ?? 1.5, 1))}"></label>
         <label>Em quantos dias<input name="goal_days" inputmode="numeric" value="${esc(p.goal_days ?? 40)}"></label></div>
+      <div id="plan-preview" aria-live="polite"></div>
       <label class="check"><input type="checkbox" name="needs_professional" ${p.needs_professional ? "checked" : ""}>
         <span>Estou grávida ou amamentando, tenho ou tive transtorno alimentar, ou tenho uma doença ou uso um remédio que afeta peso ou alimentação.
         <small>Guardamos só esta marca, sem perguntar qual. Com ela, o app não sugere meta. Quem divide o app com você também vê este perfil.</small></span></label>
@@ -591,6 +743,21 @@ async function viewProfile() {
     <p class="hint">Estimativas para adultos. Não substituem avaliação de médico ou nutricionista.</p>
     ${isDemo ? "" : `<button class="secondary" id="out">Sair</button>`}
     ${profile ? `<button class="link danger" id="wipe">Apagar meus dados</button>` : ""}`;
+}
+/** Mostra o déficit sugerido enquanto a pessoa preenche, antes de salvar. */
+function previewPlan() {
+  const f = $("#profile"), box = $("#plan-preview");
+  if (!f || !box) return;
+  const v = Object.fromEntries(new FormData(f));
+  const kg = Number(people[me].weights.at(-1)?.weight_kg ?? num(v.kg ?? "")), height = num(v.height_cm);
+  const goal_kg = num(v.goal_kg), goal_days = num(v.goal_days), lose = v.goal === "perder";
+  box.innerHTML = "";
+  if (!v.sex || !v.birth_date || !(height >= 120 && height <= 230) || !(kg >= 30 && kg <= 350)) return;
+  if (lose && !(goal_kg >= 0.5 && goal_kg <= 10 && goal_days >= 14 && goal_days <= 365)) return;
+  const r = calculate({ ...v, height_cm: height, needs_professional: f.needs_professional.checked,
+    goal_kg, goal_days, goal_start: dayKey(), goal_start_kg: kg }, kg);
+  box.innerHTML = `${r.target ? `<p class="suggestion">${r.deficit > 0 ? `Déficit sugerido: <b>${nf(r.deficit)} kcal por dia</b>` : "Sem déficit: manter o peso"}
+    <span>Gasto estimado de ${nf(r.tdee)}, meta de <b>${nf(r.target)} kcal</b></span></p>` : ""}${alertsHtml(r)}`;
 }
 async function saveProfile(f) {
   const v = Object.fromEntries(new FormData(f));
@@ -633,8 +800,15 @@ document.addEventListener("click", async (e) => {
   try {
     if (b.dataset.tab) { tab = b.dataset.tab; who = me; if (tab === "hoje") day = new Date(); await draw(); scrollTo(0, 0); }
     else if (b.dataset.who) { who = b.dataset.who; await draw(); }
+    else if (b.id === "rec-start") await startRecorder();
+    else if (b.id === "rec-pause") pauseRecorder();
+    else if (b.id === "rec-stop") await finishRecorder();
+    else if (b.id === "rec-cancel") { endRecorder(); drawRecorder(); }
     else if (b.id === "pantry") openPantry();
-    else if (b.id === "suggest") openSuggest();
+    else if (b.id === "suggest") await openSuggest(false);
+    else if (b.dataset.skip) { setSkipped([...skipped(), b.dataset.skip]); await draw(); }
+    else if (b.id === "unskip") { setSkipped([]); await draw(); }
+    else if (b.id === "suggest-day") await openSuggest(true);
     else if (b.dataset.option) useOption(b.dataset.option);
     else if (b.dataset.newFood) openFood({ name: b.dataset.newFood, pantryName: b.dataset.newFood });
     else if (b.dataset.pantryDel) { await store.deletePantry(b.dataset.pantryDel); pantry = await store.pantry(); openPantry(); await draw(); }
@@ -662,13 +836,14 @@ document.addEventListener("click", async (e) => {
   } catch (err) { toast(err.message); }
 });
 document.addEventListener("submit", (e) => {
-  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
+  const run = { auth: submitAuth, review: saveReview, weight: saveWeight, profile: saveProfile, food: saveFood, "suggest-form": suggest, tell: tellMeal, "pantry-add": addPantry, "pantry-review": savePantryReview }[e.target.id];
   if (!run) return;
   e.preventDefault();
   run(e.target);
 });
 document.addEventListener("input", (e) => {
   if (e.target.dataset.f) editItem(e.target);
+  if (e.target.form?.id === "profile") previewPlan();
   if (e.target.id === "swap-grams") { swap.grams = e.target.value; $("#swap-list").innerHTML = swapList(); }
 });
 document.addEventListener("change", (e) => {

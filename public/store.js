@@ -138,20 +138,22 @@ function demoStore() {
         .sort((a, b) => a.eaten_at.localeCompare(b.eaten_at)),
     saveMeal: async ({ items, ...m }) => { meals.a.push({ ...m, id: "n" + ++n, meal_items: items }); },
     deleteMeal: async (id) => { meals.a = meals.a.filter((m) => m.id !== id); },
-    ai: async ({ mode }) => {
+    ai: async ({ mode, suggest }) => {
       await sleep();
       if (mode === "week") return {
         summary: "Texto de exemplo: na demonstração, a IA não é consultada.",
         points: ["Aqui aparecem a constância dos registros e a proteína da semana.", "E trocas possíveis com os alimentos da lista da casa."],
       };
-      if (mode === "suggest") return { options: [{ title: "Cuscuz com ovo (exemplo)", tip: "Na demonstração, a IA não é consultada.",
-        items: [{ food: "Cuscuz de milho cozido", grams: 150 }, { food: "Ovo de galinha cozido", grams: 100 }] }] };
+      if (mode === "suggest") return { options: suggest.meals.map(({ meal }) => ({
+        meal, title: "Cuscuz com ovo (exemplo)", tip: "Na demonstração, a IA não é consultada e o prato é sempre este.",
+        items: [{ food: "Cuscuz de milho cozido", grams: 150 }, { food: "Ovo de galinha cozido", grams: 100 }] })) };
       if (mode === "pantry") return { items: [
         { name: "Macaxeira (exemplo)", quantity: "1 kg", food: "Macaxeira cozida" }, { name: "Goiabada (exemplo)", quantity: "1", food: "" }] };
       if (mode === "label") return { name: "Produto de exemplo", group: "outro", kcal: 250, protein_g: 5, carbs_g: 40, fat_g: 8 };
-      const of = (name, g, portionText, confidence) => ({ ...item(name, g), name: foods.find((f) => f.name.startsWith(name)).name, portion: portionText, confidence });
+      const of = (name, g, portionText, confidence, full = foods.find((f) => f.name.startsWith(name))?.name) => ({ ...item(name, g), name: full, food: full, portion: portionText, confidence });
       return {
-        notes: "Resultado de exemplo: na demonstração, a sua foto não é enviada nem analisada.",
+        transcript: "arroz, feijão, frango e cenoura (exemplo)",
+        notes: "Resultado de exemplo: na demonstração, nada do que você envia é analisado.",
         items: [of("Arroz", 120, "4 colheres de sopa", "alta"), of("Feijão car", 100, "1 concha", "alta"),
           of("Peito", 110, "1 filé médio", "media"), of("Cenoura", 60, "2 colheres de sopa", "baixa")],
       };

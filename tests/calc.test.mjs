@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ageOn, calculate, fitMeal, habits, mealBudget, planStatus, equivalents, suitable, summarize } from "../public/calc.js";
+import { ageOn, calculate, fitMeal, habits, mealsLeft, planStatus, equivalents, splitRest, suitable, summarize } from "../public/calc.js";
 
 const today = new Date(2027, 0, 1);
 const p = { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false,
@@ -67,8 +67,6 @@ test("plano acima do limite avisa a estimativa realista", () => {
   assert.match(r.alerts[0], /limite do app.*kg em 40 dias/);
 });
 test("sugestão cabe nas calorias sem encolher demais", () => {
-  assert.equal(mealBudget("almoco", 2000, 500), 700);
-  assert.equal(mealBudget("jantar", 2000, 1950), 340);
   const egg = { ...food("Ovo", ["proteina"], 145.7, 13.3), unit_grams: 50 };
   const meal = [{ food: food("Cuscuz", ["carbo"], 113.5, 2.2), grams: 100 }, { food: egg, grams: 100 }, { food: food("Cenoura", ["verdura"], 30, 1), grams: 80 }];
   const out = fitMeal(meal, 400), total = out.reduce((t, i) => t + i.kcal, 0);
@@ -88,4 +86,14 @@ test("frango no café só para quem já come frango no café", () => {
   assert.deepEqual(names(h.usual), ["Ovo", "Cuscuz"]);
   assert.deepEqual(names([{ food: "Peito de frango", times: 1 }]), ["Peito de frango", "Ovo", "Cuscuz"]);
   assert.equal(names(h.usual, "almoco").length, 4);
+});
+test("resto do dia: divide o que sobrou, com limites", () => {
+  assert.deepEqual(mealsLeft(["cafe", "almoco"], "almoco"), ["lanche", "jantar"]);
+  assert.deepEqual(mealsLeft([], "lanche"), ["lanche", "jantar"]);
+  assert.deepEqual(mealsLeft(["jantar"], "jantar"), []);
+  const day = splitRest(["lanche", "jantar"], 2000, 1200);
+  assert.deepEqual(day, { lanche: 240, jantar: 560 });
+  assert.deepEqual(splitRest(["lanche", "jantar"], 2000, 1400), { lanche: 180, jantar: 420 });
+  assert.deepEqual(splitRest(["jantar"], 2000, 2500), { jantar: 340 });
+  assert.deepEqual(splitRest(["jantar"], 2000, 0), { jantar: 840 });
 });

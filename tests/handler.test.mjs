@@ -84,8 +84,33 @@ test("despensa: só aceita correspondência que exista na lista", async () => {
 });
 
 test("sugestão: descarta alimento que não há em casa", async () => {
-  const options = [{ title: "A", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Cuscuz", grams: 120 }, { food: "Salmão", grams: 90 }] },
-    { title: "B", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Salmão", grams: 1 }] }];
-  const r = await (await setup({ openai: async () => answer({ options }) }).post({ mode: "suggest", suggest: { foods: ["Ovo", "Cuscuz"] } })).json();
+  const options = [{ meal: "jantar", title: "A", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Cuscuz", grams: 120 }, { food: "Salmão", grams: 90 }] },
+    { meal: "jantar", title: "B", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Salmão", grams: 1 }] },
+    { meal: "cafe", title: "C", tip: "", items: [{ food: "Ovo", grams: 100 }, { food: "Cuscuz", grams: 120 }] }];
+  const r = await (await setup({ openai: async () => answer({ options }) }).post({ mode: "suggest", suggest: { meals: [{ meal: "jantar", foods: ["Ovo", "Cuscuz"] }] } })).json();
   assert.deepEqual(r.options.map((o) => [o.title, o.items.length]), [["A", 2]]);
+});
+
+test("relato em texto: usa a lista da casa e valida o tamanho", async () => {
+  const calls = [];
+  const { post } = setup({ openai: async (b) => { calls.push(b); return answer({ is_food: true, notes: "", items: [{ ...food, food: "Arroz branco cozido" }, { ...food, food: "Outro" }] }); } });
+  const r = await (await post({ mode: "text", text: "comi arroz", foods: ["Arroz branco cozido"] })).json();
+  assert.deepEqual(r.items.map((i) => i.food), ["Arroz branco cozido", ""]);
+  assert.equal(calls[0].input[0].content.length, 1);
+  assert.match(calls[0].input[0].content[0].text, /comi arroz/);
+  for (const text of ["", 5, "a".repeat(801)]) assert.equal((await post({ mode: "text", text })).status, 400);
+});
+
+test("gravação: transcreve e segue como relato; áudio falso é recusado", async () => {
+  const WEBM = "data:audio/webm;base64," + Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Array(40).fill(1)]).toString("base64");
+  const calls = [], files = [];
+  const openai = async (b) => { calls.push(b); return answer({ is_food: true, notes: "", items: [{ ...food, food: "" }] }); };
+  const transcribe = async (blob, name) => { files.push([blob.type, blob.size, name]); return Response.json({ text: "comi cuscuz" }); };
+  const { post } = setup({ openai, transcribe });
+  const r = await (await post({ mode: "audio", audio: WEBM })).json();
+  assert.deepEqual([r.transcript, r.items.length, files[0]], ["comi cuscuz", 1, ["audio/webm", 44, "relato.webm"]]);
+  assert.match(calls[0].input[0].content[0].text, /comi cuscuz/);
+  assert.equal((await post({ mode: "audio", audio: WEBM.replace("webm", "mp4") })).status, 400);
+  assert.equal((await setup({ transcribe: async () => Response.json({ text: " " }) }).post({ mode: "audio", audio: WEBM })).status, 422);
+  assert.equal(calls.length, 1);
 });

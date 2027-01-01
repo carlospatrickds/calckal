@@ -127,9 +127,25 @@ export function summarize(days, target) {
 }
 
 const MEAL_SHARE = { cafe: 0.25, almoco: 0.35, lanche: 0.12, jantar: 0.28 };
-/** Calorias para uma refeição. O que já foi comido reduz a sugestão, mas nunca além de 40%. */
-export const mealBudget = (kind, target, eaten) =>
-  r10(Math.max(Math.min(target * MEAL_SHARE[kind], target - eaten), target * MEAL_SHARE[kind] * 0.6));
+const ORDER = Object.keys(MEAL_SHARE);
+
+/** Refeições que ainda faltam hoje: sem registro e do horário atual em diante. */
+export const mealsLeft = (logged, currentKind) =>
+  ORDER.slice(ORDER.indexOf(currentKind)).filter((k) => !logged.includes(k));
+
+/**
+ * Divide o que sobrou da meta entre as refeições que faltam.
+ * Cada uma fica entre 60% e 150% do tamanho normal: um excesso não vira jejum,
+ * e uma refeição pulada (ou não registrada) não vira um jantar enorme.
+ */
+export function splitRest(kinds, target, eaten) {
+  const shares = kinds.reduce((t, k) => t + MEAL_SHARE[k], 0);
+  return Object.fromEntries(kinds.map((k) => {
+    const normal = target * MEAL_SHARE[k];
+    const part = ((target - eaten) * MEAL_SHARE[k]) / shares;
+    return [k, r10(Math.min(Math.max(part, normal * 0.6), normal * 1.5))];
+  }));
+}
 
 /** A IA escolhe os alimentos; aqui as porções são ajustadas para caber nas calorias. */
 export function fitMeal(items, budget) {

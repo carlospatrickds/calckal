@@ -5,6 +5,8 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 - Cada pessoa tem login, meta e porções próprias. Os membros veem os dados uns dos outros, mas só editam os seus.
 - Lista de alimentos da casa, com trocas de mesmas calorias e aviso quando a proteína cai.
 - Despensa da casa, preenchida à mão ou por print/foto; as trocas mostram primeiro o que há em casa.
+- Registro por foto, por gravação de voz (até 2 minutos, com pausa), por relato escrito ("comi 2 pães com ovo") ou pela lista. A IA identifica e estima o peso; as calorias vêm da tabela da casa quando o alimento está nela.
+- Resto do dia: o que sobrou da meta é dividido entre as refeições que faltam, cada uma entre 60% e 150% do tamanho normal.
 - Sugestão de refeição: a IA combina o que há na despensa com o que a pessoa costuma comer naquela refeição (últimos 30 dias), e o app ajusta as porções à meta de cada um.
 - Resumo de 7 dias calculado pelo app; a IA só comenta os números.
 - IA (OpenAI, via Supabase Edge Function) para foto de refeição, rótulo e leitura da semana. Nenhuma foto é guardada no Supabase.
@@ -33,7 +35,7 @@ Com os dois campos de `public/config.js` vazios, o app abre em modo demonstraç�
        supabase secrets set ALLOWED_ORIGIN=https://carlospatrickds.github.io
        supabase functions deploy analyze-meal
 
-Opcional: `OPENAI_MODEL`. O padrão é `gpt-6-luna`, porque a OpenAI desliga o `gpt-4.1-mini` em 14/01/2027.
+Opcionais: `OPENAI_MODEL` e `OPENAI_TRANSCRIBE_MODEL` (padrão `gpt-transcribe`). O modelo padrão é `gpt-6-luna`, porque a OpenAI desliga o `gpt-4.1-mini` em 14/01/2027.
 
 A chave da OpenAI fica só no servidor. Defina também um limite de gasto no painel da OpenAI.
 
@@ -62,7 +64,7 @@ São escolhas conservadoras de projeto. Peça a revisão de um nutricionista ant
 
 ## Limite de uso
 
-São 20 usos de IA (foto, rótulo, despensa, sugestão ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
+São 20 usos de IA (foto, gravação, relato, rótulo, despensa, sugestão ou semana) por usuário por dia, contadas no banco. Para mudar, altere `v_limit` em `consume_analysis`.
 
 ## Antes de abrir ao público
 
