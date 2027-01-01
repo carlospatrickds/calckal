@@ -127,7 +127,11 @@ const SUGGEST_SCHEMA = {
 };
 
 const SUGGEST_PROMPT = `Você sugere refeições simples e comuns no Nordeste do Brasil com o que há em casa.
-Recebe "meal" (refeição), "kcal" (calorias aproximadas) e "foods" (alimentos disponíveis).
+Recebe "meal" (refeição), "kcal" (calorias aproximadas), "foods" (alimentos disponíveis), "usual" (o que a pessoa costuma
+comer nessa refeição e quantas vezes no último mês) e "recent" (o que ela comeu nos últimos dois dias).
+Respeite o hábito: a primeira opção deve seguir "usual" de perto; a segunda pode variar um pouco, com trocas do mesmo tipo.
+Se "usual" estiver vazio, siga o costume da região para essa refeição. Nunca proponha comida de almoço no café da manhã
+ou no lanche, a não ser que apareça em "usual". Entre opções equivalentes, prefira o que não está em "recent".
 Devolva 2 opções diferentes. Use SOMENTE nomes exatos de "foods", de 2 a 5 por opção, em combinações que as pessoas
 realmente comem. Inclua uma fonte de proteína e, no almoço e no jantar, verdura, se houver na lista.
 "grams" é o peso do alimento pronto; o app ajusta as porções depois, então só mantenha proporções realistas.

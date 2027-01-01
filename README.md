@@ -5,7 +5,7 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 - Cada pessoa tem login, meta e porções próprias. Os membros veem os dados uns dos outros, mas só editam os seus.
 - Lista de alimentos da casa, com trocas de mesmas calorias e aviso quando a proteína cai.
 - Despensa da casa, preenchida à mão ou por print/foto; as trocas mostram primeiro o que há em casa.
-- Sugestão de refeição: a IA combina o que há na despensa e o app ajusta as porções à meta de cada um.
+- Sugestão de refeição: a IA combina o que há na despensa com o que a pessoa costuma comer naquela refeição (últimos 30 dias), e o app ajusta as porções à meta de cada um.
 - Resumo de 7 dias calculado pelo app; a IA só comenta os números.
 - IA (OpenAI, via Supabase Edge Function) para foto de refeição, rótulo e leitura da semana. Nenhuma foto é guardada no Supabase.
 

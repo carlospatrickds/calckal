@@ -1,4 +1,4 @@
-import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, mealBudget, planStatus, portion, summarize } from "./calc.js";
+import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, habits, mealBudget, planStatus, portion, suitable, summarize } from "./calc.js";
 import { createStore, dayKey, isDemo } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -182,6 +182,7 @@ function openSuggest() {
       <button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
     ${enough ? `<label>Refeição<select name="kind">${Object.entries(KINDS).map(([k, l]) =>
       `<option value="${k}" ${k === guessKind() ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <p class="hint">Leva em conta o que você costuma comer nessa refeição, a despensa e a sua meta.</p>
       <button class="primary" data-busy="Pensando…">Ver sugestões</button><div id="options"></div>`
     : `<p class="empty">Coloque pelo menos dois alimentos com dados nutricionais na despensa.</p>
       <button type="button" class="secondary" id="pantry">Abrir despensa</button>`}</form>`;
@@ -189,9 +190,13 @@ function openSuggest() {
 async function suggest(f) {
   const kind = f.kind.value, now = new Date();
   await busy($(".primary", f), async () => {
-    const meals = await store.meals(me, atMidnight(now), atMidnight(now, 1));
-    const budget = mealBudget(kind, result(me).target, sum(meals.flatMap((m) => m.meal_items), "kcal"));
-    const { options } = await store.ai({ mode: "suggest", suggest: { meal: KINDS[kind], kcal: budget, foods: homeFoods().slice(0, 120).map((x) => x.name) } });
+    const log = await store.meals(me, atMidnight(now, -30), atMidnight(now, 1));
+    const eaten = log.filter((m) => new Date(m.eaten_at) >= atMidnight(now)).flatMap((m) => m.meal_items);
+    const budget = mealBudget(kind, result(me).target, sum(eaten, "kcal"));
+    const { usual, recent } = habits(log, kind, now);
+    const choices = suitable(homeFoods(), kind, usual);
+    if (choices.length < 2) throw new Error("A despensa tem poucos alimentos para essa refeição. Inclua mais alguns.");
+    const { options } = await store.ai({ mode: "suggest", suggest: { meal: KINDS[kind], kcal: budget, foods: choices.slice(0, 120).map((x) => x.name), usual, recent } });
     if (!f.isConnected) return;
     if (!options.length) throw new Error("Não consegui montar uma sugestão agora. Tente de novo.");
     f.options = options.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget) }));

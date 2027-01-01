@@ -144,3 +144,26 @@ export function fitMeal(items, budget) {
     return { food: i.food, grams, ...portion(i.food, grams) };
   });
 }
+
+/** Hábitos de uma refeição: o que mais aparece nela e o que foi comido nos últimos dois dias. */
+export function habits(meals, kind, today = new Date()) {
+  const count = {};
+  const since = today.getTime() - 2 * DAY_MS;
+  const recent = new Set();
+  for (const m of meals) {
+    for (const i of m.meal_items) {
+      if (m.kind === kind) count[i.name] = (count[i.name] ?? 0) + 1;
+      if (Date.parse(m.eaten_at) >= since) recent.add(i.name);
+    }
+  }
+  const usual = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([food, times]) => ({ food, times }));
+  return { usual, recent: [...recent].slice(0, 30) };
+}
+
+/** No café e no lanche, carne, feijão e verdura só entram se a pessoa já costuma comer isso ali. */
+export function suitable(foods, kind, usual) {
+  if (kind !== "cafe" && kind !== "lanche") return foods;
+  const known = new Set(usual.map((u) => u.food.toLowerCase()));
+  return foods.filter((f) => known.has(f.name.toLowerCase()) || f.groups.includes("recheio")
+    || !f.groups.some((g) => ["proteina", "feijao", "verdura"].includes(g)));
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ageOn, calculate, fitMeal, mealBudget, planStatus, equivalents, summarize } from "../public/calc.js";
+import { ageOn, calculate, fitMeal, habits, mealBudget, planStatus, equivalents, suitable, summarize } from "../public/calc.js";
 
 const today = new Date(2027, 0, 1);
 const p = { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false,
@@ -75,4 +75,17 @@ test("sugestão cabe nas calorias sem encolher demais", () => {
   assert.ok(Math.abs(total - 400) < 45, total);
   assert.equal(out[1].grams % 25, 0);
   assert.equal(out[2].grams, 80);
+});
+test("frango no café só para quem já come frango no café", () => {
+  const chicken = food("Peito de frango", ["proteina"], 159, 32), egg = food("Ovo", ["proteina", "recheio"], 146, 13);
+  const all = [chicken, egg, food("Cuscuz", ["carbo"], 113, 2), food("Feijão", ["feijao"], 76, 5)];
+  const meal = (kind, eaten_at, ...names) => ({ kind, eaten_at, meal_items: names.map((name) => ({ name })) });
+  const log = [meal("cafe", "2026-12-20T10:00:00Z", "Ovo", "Cuscuz"), meal("cafe", "2026-12-31T20:00:00Z", "Ovo"), meal("almoco", "2026-12-31T15:00:00Z", "Peito de frango")];
+  const h = habits(log, "cafe", today);
+  assert.deepEqual(h.usual, [{ food: "Ovo", times: 2 }, { food: "Cuscuz", times: 1 }]);
+  assert.deepEqual(h.recent, ["Ovo", "Peito de frango"]);
+  const names = (usual, kind = "cafe") => suitable(all, kind, usual).map((f) => f.name);
+  assert.deepEqual(names(h.usual), ["Ovo", "Cuscuz"]);
+  assert.deepEqual(names([{ food: "Peito de frango", times: 1 }]), ["Peito de frango", "Ovo", "Cuscuz"]);
+  assert.equal(names(h.usual, "almoco").length, 4);
 });
