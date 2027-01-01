@@ -6,7 +6,7 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 - Lista de alimentos da casa, com trocas de mesmas calorias e aviso quando a proteína cai.
 - Despensa da casa, preenchida à mão ou por print/foto; as trocas mostram primeiro o que há em casa.
 - Registro por foto, por gravação de voz (até 2 minutos, com pausa), por relato escrito ("comi 2 pães com ovo") ou pela lista. A IA identifica e estima o peso; as calorias vêm da tabela da casa quando o alimento está nela.
-- Alergias por pessoa: um filtro por palavras no app (`public/allergy.js`) tira os itens das trocas e sugestões e avisa nos registros. Não lê ingredientes nem contaminação cruzada.
+- Alergias por pessoa: um filtro por palavras no app (`allergy.js`) tira os itens das trocas e sugestões e avisa nos registros. Não lê ingredientes nem contaminação cruzada.
 - Resto do dia: o que sobrou da meta é dividido entre as refeições que faltam, cada uma entre 60% e 150% do tamanho normal.
 - Sugestão de refeição: a IA combina o que há na despensa com o que a pessoa costuma comer naquela refeição (últimos 30 dias), e o app ajusta as porções à meta de cada um.
 - Pedidos livres à IA ("monte um café da manhã com o que temos"): ela escolhe os alimentos, o app calcula as porções pela meta e filtra alergias. A conversa não é salva.
@@ -17,7 +17,7 @@ PWA para uma casa registrar refeições (por foto ou digitando) e peso, com meta
 
 ## Ver funcionando agora
 
-Com os dois campos de `public/config.js` vazios, o app abre em modo demonstração (dados fictícios, nada é salvo):
+Com os dois campos de `config.js` vazios, o app abre em modo demonstração (dados fictícios, nada é salvo):
 
     npm run dev      # http://localhost:8080
     npm test         # cálculo e função de análise (Node 22.18+)
@@ -50,8 +50,8 @@ A chave da OpenAI fica só no servidor. Defina também um limite de gasto no pai
 
 ## 2. Frontend
 
-1. Preencha `public/config.js` com a URL e a chave **publishable** (`sb_publishable_...`), nunca a secret/service_role.
-2. Em Settings > Pages do repositório, escolha Source: GitHub Actions. Cada push na `main` publica a pasta `public` em https://carlospatrickds.github.io/calckal/
+1. Preencha `config.js` com a URL e a chave **publishable** (`sb_publishable_...`), nunca a secret/service_role.
+2. O GitHub Pages publica a pasta principal da `main` (Settings > Pages > Deploy from a branch > main, / (root)) em https://carlospatrickds.github.io/calckal/. O `index.html` fica na raiz.
 3. Para instalar: no iPhone, Compartilhar > Adicionar à Tela de Início; no Android, menu > Instalar app.
 
 ## Travas da meta

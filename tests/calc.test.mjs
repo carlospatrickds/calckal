@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ageOn, calculate, fitMeal, habits, mealsLeft, planStatus, equivalents, splitRest, suitable, summarize } from "../public/calc.js";
+import { ageOn, calculate, fitMeal, habits, mealsLeft, planStatus, equivalents, splitRest, suitable, summarize } from "../calc.js";
 
 const today = new Date(2027, 0, 1);
 const p = { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false,

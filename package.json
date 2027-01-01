@@ -1,1 +1,1 @@
-{ "private": true, "type": "module", "scripts": { "test": "node --test tests/*.test.mjs", "dev": "python3 -m http.server 8080 -d public" } }
+{ "private": true, "type": "module", "scripts": { "test": "node --test tests/*.test.mjs", "dev": "python3 -m http.server 8080" } }

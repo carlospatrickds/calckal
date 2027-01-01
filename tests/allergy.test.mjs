@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allergyIn, parseAvoid } from "../public/allergy.js";
+import { allergyIn, parseAvoid } from "../allergy.js";
 
 test("frutos do mar: um item bloqueia o grupo, com ou sem acento e com erro de digitação", () => {
   for (const a of ["camarão", "frutos do mar", "carangueijo", "Caranguejo"])
