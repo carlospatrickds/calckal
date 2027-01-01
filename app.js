@@ -160,10 +160,16 @@ function setSkipped(list) {
 const left = (meals) => mealsLeft(meals.map((m) => m.kind), guessKind()).filter((k) => !skipped().includes(k));
 function restHtml(meals, target) {
   const kinds = left(meals);
-  const undo = skipped().length ? `<button class="link" id="unskip">Desfazer: vou comer ${skipped().map((k) => KINDS[k].toLowerCase()).join(" e ")}</button>` : "";
-  if (!kinds.length) return undo;
+  const undo = skipped().length ? `<button class="link" id="unskip">Desfazer as refeições puladas</button>` : "";
+  const order = Object.keys(KINDS), logged = meals.map((m) => m.kind);
+  const missed = order.slice(0, order.indexOf(guessKind())).filter((k) => !logged.includes(k) && !skipped().includes(k));
+  const past = missed.length ? `<section class="card rest"><h2>Ainda sem registro</h2><ul>${missed.map((k) =>
+    `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><button class="link" data-log="${k}">Registrar</button>
+      <button class="link" data-skip="${k}">Não comi</button></li>`).join("")}</ul>
+    <p class="hint tight">Se você comeu e não registrar, as sugestões do resto do dia ficam maiores do que deveriam.</p></section>` : "";
+  if (!kinds.length) return past + undo;
   const rest = splitRest(kinds, target, sum(meals.flatMap((m) => m.meal_items), "kcal"));
-  return `<section class="card rest"><h2>Para o resto do dia</h2><ul>${kinds.map((k) =>
+  return `${past}<section class="card rest"><h2>Para o resto do dia</h2><ul>${kinds.map((k) =>
     `<li><span><i class="dot ${k}"></i>${KINDS[k]}</span><b>cerca de ${nf(rest[k])} kcal</b>
       <button class="link" data-skip="${k}">Não vou comer</button></li>`).join("")}</ul>
     <button class="secondary" id="suggest-day">Sugerir refeições</button>${undo}</section>`;
@@ -197,10 +203,19 @@ async function viewDay() {
 
 /* ---------- registrar ---------- */
 const sheet = $("#sheet");
-function openStart() {
+const MEAL_TIME = { cafe: [7, 30], almoco: [12, 30], lanche: [16, 0], jantar: [19, 30] };
+/** Horário comum da refeição naquele dia, sem passar de agora. */
+function mealTime(kind, base) {
+  const d = atMidnight(base);
+  d.setHours(...MEAL_TIME[kind]);
+  return d > new Date() ? new Date() : d;
+}
+let startKind = null; // refeição escolhida antes de registrar; null: pelo horário
+function openStart(kind = null) {
+  startKind = kind;
   draft = null;
   endRecorder();
-  sheet.innerHTML = `<div class="sheet-head"><h1>Registrar refeição</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
+  sheet.innerHTML = `<div class="sheet-head"><h1>${kind ? `Registrar ${KINDS[kind].toLowerCase()}` : "Registrar refeição"}</h1><button class="icon" data-close aria-label="Fechar">×</button></div>
     <label class="photo"><input type="file" id="photo" accept="image/*"><strong>Usar uma foto</strong>
       <span>A IA sugere os alimentos e você confere</span></label>
     <div id="recorder">${recorderHtml()}</div>
@@ -274,7 +289,7 @@ function useOption(n) {
   const o = proposals[n];
   day = new Date();
   openReview("manual", o.items.map(({ food, ...i }) => ({ ...i, name: food.name })));
-  draft.kind = o.meal;
+  draft.kind = o.meal; draft.when = localInput(new Date());
   drawReview();
 }
 async function shrink(file, max = 1024) {
@@ -466,7 +481,7 @@ async function analyze(file) {
   } catch (e) {
     if (!current()) return;
     toast(e.message);
-    openStart();
+    openStart(startKind);
   }
 }
 const blank = () => ({ name: "", grams: "", kcal: "", protein_g: 0, carbs_g: 0, fat_g: 0 });
@@ -479,9 +494,12 @@ function setRate(i) {
 function openReview(source, items, notes = "", estimated = source === "foto") {
   endRecorder();
   items.forEach(setRate);
-  const d = dayKey(day) === dayKey() ? new Date() : new Date(atMidnight(day).setHours(12));
-  draft = { source, items, notes, estimated, kind: guessKind(d.getHours()), when: localInput(d) };
+  const isToday = dayKey(day) === dayKey();
+  const kind = startKind ?? (isToday ? guessKind() : "almoco");
+  const d = isToday && kind === guessKind() ? new Date() : mealTime(kind, day);
+  draft = { source, items, notes, estimated, kind, when: localInput(d), eaten: null };
   drawReview();
+  loadEaten();
 }
 function drawReview() {
   const d = draft;
@@ -504,8 +522,18 @@ function drawReview() {
     </li>`).join("")}</ol>
     <datalist id="foods">${foods.map((f) => `<option value="${esc(f.name)}"></option>`).join("")}</datalist>
     <button type="button" class="link" id="add">+ Adicionar alimento</button>
+    <p class="status" id="preview" aria-live="polite"></p>
     <div class="save"><p>Total <b id="total"></b></p><button class="primary">Salvar refeição</button></div></form>`;
   drawTotal();
+}
+/** Quanto já foi comido no dia da refeição, para simular o total antes de salvar. */
+async function loadEaten() {
+  const mine = draft, d = new Date(draft.when);
+  if (isNaN(d)) return;
+  try {
+    const eaten = sum((await store.meals(me, atMidnight(d), atMidnight(d, 1))).flatMap((m) => m.meal_items), "kcal");
+    if (draft === mine) { draft.eaten = eaten; if ($("#total")) drawTotal(); }
+  } catch { /* sem a prévia, o registro continua funcionando */ }
 }
 /** Trocas de mesmo valor calórico para um item que está na lista da casa. */
 const allergyNote = (name) => { const a = allergyIn(name, avoidOf(me)); return a ? `Atenção: está na sua lista de alergias (${esc(a)}).` : ""; };
@@ -529,6 +557,9 @@ const drawTotal = () => {
   const total = draft.items.reduce((t, i) => t + (num(i.kcal) || 0), 0);
   $("#total").textContent = `${nf(total)} kcal`;
   if (draft.estimated) $("#plate-total").textContent = `${nf(total)} kcal`;
+  const target = result(me)?.target, after = Math.round(draft.eaten + total);
+  $("#preview").textContent = target && draft.eaten !== null && total
+    ? `Com esta refeição, o dia fica em ${nf(after)} de ${nf(target)} kcal: ${after <= target ? `sobram ${nf(target - after)}` : `${nf(after - target)} acima`}.` : "";
 };
 function editItem(input) {
   const li = input.closest("li");
@@ -963,6 +994,7 @@ document.addEventListener("click", async (e) => {
       }
     }
     else if (b.id === "new") openStart();
+    else if (b.dataset.log) openStart(b.dataset.log);
     else if (b.dataset.day) { day = atMidnight(day, Number(b.dataset.day)); await draw(); }
     else if (b.dataset.auth) { authMode = b.dataset.auth; drawAuth(); }
     else if (b.hasAttribute("data-close")) sheet.close();
@@ -997,6 +1029,12 @@ document.addEventListener("change", (e) => {
   if (t.id === "label-photo" && t.files[0]) readLabel(t);
   if (t.id === "swap-food") { swap = { id: t.value, grams: foods.find((f) => f.id === t.value).unit_grams ?? 100 }; draw(); }
   if (t.dataset.use) useSwap(t);
+  if (t.name === "kind" && t.form?.id === "review") {
+    // Mudou a refeição: o horário acompanha.
+    t.form.when.value = localInput(mealTime(t.value, new Date(t.form.when.value || Date.now())));
+    keepMeta();
+  }
+  if (t.name === "when" && t.form?.id === "review") { keepMeta(); loadEaten(); }
   if (t.id === "goal") $("#goal-plan").hidden = t.value !== "perder";
 });
 

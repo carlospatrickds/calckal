@@ -97,3 +97,9 @@ test("resto do dia: divide o que sobrou, com limites", () => {
   assert.deepEqual(splitRest(["jantar"], 2000, 2500), { jantar: 340 });
   assert.deepEqual(splitRest(["jantar"], 2000, 0), { jantar: 840 });
 });
+test("não avisa limite quando a estimativa arredondada já é o objetivo", () => {
+  const r = calculate({ sex: "M", birth_date: "1986-06-01", height_cm: 180, activity: 1.2, needs_professional: false,
+    goal: "perder", goal_kg: 2, goal_days: 40, goal_start: "2027-01-01", goal_start_kg: 96 }, 96, today);
+  const kg = Math.round((r.deficit * 40) / 770) / 10;
+  assert.equal(r.alerts.some((a) => a.includes("limite do app")), kg < 2);
+});

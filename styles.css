@@ -139,3 +139,6 @@ em.no { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--dan
 .examples { display: grid; justify-items: start; margin-bottom: .5rem; }
 .missing { color: var(--soft); font-size: .9rem; } #chat .option { margin: .6rem 0 1.2rem; } .q { scroll-margin-top: 1rem; }
 .photo.file { margin-top: .6rem; border-style: solid; border-width: 1.5px; }
+.rest li [data-log] { grid-column: 2; font-weight: 700; } .rest li [data-log] + .link { grid-column: 1 / -1; }
+#preview:empty { display: none; }
+#review .meta { grid-template-columns: 1fr; gap: .6rem; }

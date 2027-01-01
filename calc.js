@@ -76,7 +76,7 @@ export function calculate(profile, weightKg, today = new Date()) {
   }
   if (deficit && limited) {
     const kg = ((r10(tdee) - target) * plan.days) / KCAL_PER_KG;
-    alerts.push(`Para não baixar demais a alimentação, a meta ficou no limite do app. Nesse ritmo, a estimativa é de ${kg.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} kg em ${plan.days} dias.`);
+    if (Math.round(kg * 10) < Math.round(plan.kg * 10)) alerts.push(`Para não baixar demais a alimentação, a meta ficou no limite do app. Nesse ritmo, a estimativa é de ${kg.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} kg em ${plan.days} dias.`);
   }
   if (plan && !plan.active) alerts.push("Seu plano terminou. Por enquanto a meta é manter o peso; no Perfil você pode começar outro.");
   if (age >= 65 && target < r10(tdee)) {
