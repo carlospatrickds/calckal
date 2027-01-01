@@ -736,7 +736,7 @@ async function readPantry(input) {
     strong.textContent = "Ler prints ou fotos";
   }
 }
-/** Conferência dos itens lidos. full: a lista é a despensa completa, então sugere trocar tudo. */
+/** Conferência dos itens lidos. full: veio do arquivo, que é a despensa completa, e sempre substitui tudo. */
 function reviewPantry(items, full = false) {
   // O que já foi ligado à mão na despensa atual continua ligado.
   const known = (name) => pantry.find((p) => p.name.toLowerCase() === name.toLowerCase())?.food_id;
@@ -745,10 +745,10 @@ function reviewPantry(items, full = false) {
     <ul class="list pantry">${items.map((i, n) => `<li><label class="check"><input type="checkbox" name="on" value="${n}" ${i.sure === false ? "" : "checked"}>
       <span>${esc(i.name)}${i.quantity ? ` · ${esc(i.quantity)}` : ""}${i.sure === false ? "<small>Sem segmento no Despensa-ai. Marque se for alimento.</small>" : ""}</span></label>
       <select aria-label="Alimento correspondente a ${esc(i.name)}">${foodLink(known(i.name) ?? foodByName(i.food)?.id)}</select></li>`).join("")}</ul>
-    ${pantry.length ? `<label class="check"><input type="checkbox" name="replace" ${full ? "checked" : ""}><span>Trocar a despensa inteira por esta lista
-      <small>Tira da despensa o que não está aqui, inclusive o que foi incluído à mão.</small></span></label>` : ""}
-    <button class="primary">Salvar na despensa</button></form>`;
-  $("#pantry-review").items = items;
+    ${!pantry.length ? "" : full ? `<p class="alert">Ao salvar, os ${pantry.length} itens atuais da despensa são apagados e fica só esta lista.</p>`
+      : `<label class="check"><input type="checkbox" name="replace"><span>Trocar a despensa inteira por esta lista</span></label>`}
+    <button class="primary">${full ? "Substituir a despensa" : "Salvar na despensa"}</button></form>`;
+  Object.assign($("#pantry-review"), { items, full });
 }
 async function readPantryFile(input) {
   try {
@@ -769,7 +769,7 @@ async function savePantry(f, items, replace) {
 const savePantryReview = (f) => savePantry(f, [...f.querySelectorAll("li")].filter((li) => $("input", li).checked).map((li) => {
   const { name, quantity } = f.items[$("input", li).value];
   return { name, quantity, food_id: $("select", li).value || null };
-}), !!f.replace?.checked);
+}), f.full || !!f.replace?.checked);
 function addPantry(f) {
   const name = f.elements.name.value.trim();
   if (!name) return;
