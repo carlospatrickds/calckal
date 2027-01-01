@@ -177,12 +177,12 @@ async function viewDay() {
       <button class="icon" data-day="-1" aria-label="Dia anterior">‹</button><h1>${label}</h1>
       <button class="icon" data-day="1" aria-label="Próximo dia" ${isToday ? "disabled" : ""}>›</button>
     </header>
+    ${mine && isToday ? `<button class="primary ask-btn" id="ask">Pedir uma ideia à IA</button>` : ""}
     ${planHtml(r)}
     ${plate(meals, r?.target)}
     <dl class="macros">${[["protein_g", "Proteína"], ["carbs_g", "Carboidrato"], ["fat_g", "Gordura"]]
       .map(([k, l]) => `<div><dt>${l}</dt><dd>${nf(sum(items, k))} g</dd></div>`).join("")}</dl>
     ${mine && isToday && r?.target ? restHtml(meals, r.target) : ""}
-    ${mine && isToday ? `<button class="secondary ask-btn" id="ask">Pedir uma ideia à IA</button>` : ""}
     ${mine ? alertsHtml(r) : ""}
     ${meals.length ? `<ul class="meals">${meals.map((m) => `<li>
         <i class="dot ${m.kind}"></i>
@@ -965,4 +965,9 @@ try {
   console.error(e);
   main.innerHTML = `<p class="empty">Não foi possível conectar. Verifique a internet e recarregue.</p>`;
 }
-if (!isDemo && "serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
+if (!isDemo && "serviceWorker" in navigator) {
+  // Versão nova instalada: recarrega, a não ser que haja um registro em andamento.
+  const hadVersion = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadVersion && !sheet.open) location.reload(); });
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
+}
