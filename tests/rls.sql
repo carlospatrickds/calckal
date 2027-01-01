@@ -10,6 +10,7 @@ alter default privileges in schema public grant execute on functions to anon, au
 \ir ../supabase/migrations/0002_household.sql
 \ir ../supabase/migrations/0003_goal_plan.sql
 \ir ../supabase/migrations/0004_pantry.sql
+\ir ../supabase/migrations/0005_allergies.sql
 insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b'), ('00000000-0000-0000-0000-00000000000c');
 insert into public.household_members values ('00000000-0000-0000-0000-00000000000a', 'A'), ('00000000-0000-0000-0000-00000000000b', 'B');
 

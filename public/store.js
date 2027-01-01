@@ -88,9 +88,9 @@ function demoStore() {
   const people = { a: { k: 1, kg: 74.6 }, b: { k: 1.4, kg: 92.3 } };
   let n = 0;
   const profiles = {
-    a: { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false,
+    a: { sex: "F", birth_date: "1992-05-14", height_cm: 165, activity: 1.375, needs_professional: false, avoid: ["amendoim"],
       goal: "perder", goal_kg: 1.5, goal_days: 40, goal_start: dayKey(ago(9)), goal_start_kg: 73.3 },
-    b: { sex: "M", birth_date: "1990-02-03", height_cm: 178, activity: 1.2, needs_professional: false,
+    b: { sex: "M", birth_date: "1990-02-03", height_cm: 178, activity: 1.2, needs_professional: false, avoid: ["fígado"],
       goal: "perder", goal_kg: 1.5, goal_days: 40, goal_start: dayKey(ago(9)), goal_start_kg: 91 },
   };
   const weights = {}, meals = {};

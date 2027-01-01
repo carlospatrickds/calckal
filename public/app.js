@@ -1,4 +1,5 @@
 import { ACTIVITY, GROUPS, MACROS, calculate, equivalents, fitMeal, habits, mealsLeft, planStatus, portion, splitRest, suitable, summarize } from "./calc.js";
+import { allergyIn, parseAvoid } from "./allergy.js";
 import { createStore, dayKey, isDemo } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -97,6 +98,11 @@ async function draw() {
   const html = await { hoje: viewDay, evolucao: viewProgress, trocas: viewSwaps, perfil: viewProfile }[tab]();
   if (id === drawId) { main.innerHTML = html; previewPlan(); }
 }
+const avoidOf = (id) => people[id]?.profile?.avoid ?? [];
+const safeForMe = (name) => !allergyIn(name, avoidOf(me));
+/** Nomes de quem da casa não pode comer isso. */
+const whoCannot = (...names) => members.filter((m) => names.some((n) => n && allergyIn(n, avoidOf(m.user_id)))).map((m) => m.name);
+const cannotHtml = (...names) => { const w = whoCannot(...names); return w.length ? ` <em class="no">${esc(w.join(" e "))} não pode</em>` : ""; };
 const result = (id) => {
   const { profile, weights } = people[id];
   return profile && weights.length ? calculate(profile, weights.at(-1).weight_kg) : null;
@@ -204,7 +210,7 @@ function openStart() {
   if (!sheet.open) sheet.showModal();
 }
 /* sugestão: a IA combina alimentos da despensa e o app calcula as porções */
-const homeFoods = () => foods.filter((f) => atHome(f.id));
+const homeFoods = () => foods.filter((f) => safeForMe(f.name) && pantry.some((p) => p.food_id === f.id && safeForMe(p.name)));
 async function openSuggest(whole) {
   const kinds = left(await store.meals(me, atMidnight(new Date()), atMidnight(new Date(), 1)));
   const enough = homeFoods().length >= 2;
@@ -234,12 +240,14 @@ async function suggest(f) {
     }).filter((m) => m.foods.length >= 2);
     if (!plan.length) throw new Error("A despensa tem poucos alimentos para isso. Inclua mais alguns.");
     const { options } = await store.ai({ mode: "suggest", suggest: {
-      meals: plan, recent: habits(log, "", now).recent,
+      meals: plan, recent: habits(log, "", now).recent, avoid: avoidOf(me),
       today: todayMeals.map((m) => ({ meal: m.kind, foods: m.meal_items.map((i) => i.name) })),
     } });
     if (!f.isConnected) return;
     if (!options.length) throw new Error("Não consegui montar uma sugestão agora. Tente de novo.");
-    f.options = options.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget[o.meal]) }));
+    const safe = options.filter((o) => safeForMe([o.title, o.tip, ...o.items.map((i) => i.food)].join(" | ")));
+    if (!safe.length) throw new Error("As sugestões continham algo da sua lista de alergias e foram descartadas. Tente de novo.");
+    f.options = safe.map((o) => ({ ...o, items: fitMeal(o.items.map((i) => ({ food: foodByName(i.food), grams: i.grams })), budget[o.meal]) }));
     const extra = sum(f.options.flatMap((o) => o.items), "kcal") + sum(eaten, "kcal");
     $("#options").innerHTML = f.options.map((o, n) => `<section class="option">${kinds.length > 1 ? `<small>${KINDS[o.meal]}</small>` : ""}
       <h2>${esc(o.title)} <b>${nf(sum(o.items, "kcal"))} kcal</b></h2>
@@ -422,6 +430,7 @@ function drawReview() {
       <label>kcal<input data-f="kcal" inputmode="decimal" value="${esc(i.kcal)}"></label>
       <button type="button" class="icon" data-remove="${n}" aria-label="Remover item ${n + 1}">×</button>
       ${i.confidence ? `<small class="wide ${i.confidence === "baixa" ? "low" : ""}">${esc(i.portion)} · confiança ${{ baixa: "baixa, confira", media: "média", alta: "alta" }[i.confidence]}</small>` : ""}
+      <p class="wide allergy" data-allergy>${allergyNote(i.name)}</p>
       <div class="wide swap" data-swap="${n}">${swapSelect(i, n)}</div>
     </li>`).join("")}</ol>
     <datalist id="foods">${foods.map((f) => `<option value="${esc(f.name)}"></option>`).join("")}</datalist>
@@ -430,9 +439,10 @@ function drawReview() {
   drawTotal();
 }
 /** Trocas de mesmo valor calórico para um item que está na lista da casa. */
+const allergyNote = (name) => { const a = allergyIn(name, avoidOf(me)); return a ? `Atenção: está na sua lista de alergias (${esc(a)}).` : ""; };
 function swapSelect(i, n) {
   const f = foodByName(i.name), g = num(i.grams);
-  const list = f && g > 0 ? equivalents(f, g, foods) : [];
+  const list = f && g > 0 ? equivalents(f, g, foods.filter((x) => safeForMe(x.name))) : [];
   return list.length ? `<select data-use="${n}" aria-label="Trocar item ${n + 1}"><option value="">Trocar por…</option>${list.map((e) =>
     `<option value="${esc(e.food.id)}">${nf(e.grams)} g de ${esc(e.food.name)}${e.lessProtein ? " (menos proteína)" : ""}</option>`).join("")}</select>` : "";
 }
@@ -456,6 +466,7 @@ function editItem(input) {
   const i = draft.items[li.dataset.n];
   const f = input.dataset.f;
   i[f] = input.value;
+  if (f === "name") $("[data-allergy]", li).innerHTML = allergyNote(i.name);
   const known = f === "name" && foodByName(i.name);
   if (known) {
     const g = num(i.grams) > 0 ? num(i.grams) : Number(known.unit_grams) || 100;
@@ -547,11 +558,14 @@ async function readWeek(btn) {
   await busy(btn, async () => {
     const { rows, ...w } = await week(me);
     // Só números e nomes de alimentos: nada que identifique a pessoa.
-    insight = await store.ai({ mode: "week", week: {
+    const read = await store.ai({ mode: "week", week: {
       ...w, days: rows.slice(0, -1).filter((r) => r.logged).map(({ kcal, protein_g }) => ({ kcal, protein_g })),
-      foods: foods.filter((f) => !f.groups.includes("outro")).slice(0, 80).map((f) => f.name),
-      pantry: foods.filter((f) => atHome(f.id)).slice(0, 60).map((f) => f.name),
+      foods: foods.filter((f) => !f.groups.includes("outro") && safeForMe(f.name)).slice(0, 80).map((f) => f.name),
+      avoid: avoidOf(me),
+      pantry: homeFoods().slice(0, 60).map((f) => f.name),
     } });
+    insight = { summary: safeForMe(read.summary) ? read.summary : "", points: read.points.filter(safeForMe) };
+    if (!insight.summary && !insight.points.length) { insight = null; throw new Error("A leitura citou algo da sua lista de alergias e foi descartada. Tente de novo."); }
     if (tab === "evolucao" && who === me) await draw();
   });
 }
@@ -576,10 +590,10 @@ function swapList() {
   const f = foods.find((x) => x.id === swap.id), g = num(swap.grams);
   if (!f || !(g > 0)) return `<p class="empty">Informe a quantidade em gramas.</p>`;
   const p = portion(f, g);
-  const list = equivalents(f, g, foods).sort((a, b) => atHome(b.food.id) - atHome(a.food.id));
+  const list = equivalents(f, g, foods.filter((x) => safeForMe(x.name))).sort((a, b) => atHome(b.food.id) - atHome(a.food.id));
   const unit = (x, grams) => (x.unit_grams ? ` (${nf(grams / x.unit_grams, 1)} ${esc(x.unit_label)})` : "");
   return `<p class="status">${nf(g)} g${unit(f, g)}: <b>${nf(p.kcal)} kcal</b> e ${nf(p.protein_g)} g de proteína</p>
-    ${list.length ? `<ul class="list swaps">${list.map((e) => `<li><span>${esc(e.food.name)}${atHome(e.food.id) ? ` <em>em casa</em>` : ""}${e.lessProtein ? `<small>${nf(e.lessProtein)} g a menos de proteína</small>` : ""}</span>
+    ${list.length ? `<ul class="list swaps">${list.map((e) => `<li><span>${esc(e.food.name)}${atHome(e.food.id) ? ` <em>em casa</em>` : ""}${cannotHtml(e.food.name)}${e.lessProtein ? `<small>${nf(e.lessProtein)} g a menos de proteína</small>` : ""}</span>
       <b>${nf(e.grams)} g<small>${unit(e.food, e.grams).replace(/[()]/g, "")}</small></b></li>`).join("")}</ul>` : `<p class="empty">Não há troca cadastrada para este alimento.</p>`}
     <p class="hint">Mesmas calorias, com o alimento pronto para comer. Fonte de ${esc(f.name)}: ${esc(f.source)}.</p>`;
 }
@@ -603,7 +617,7 @@ function openPantry() {
       <button class="primary" data-busy="…">Incluir</button></form>
     ${pantry.length ? `<ul class="list pantry">${pantry.map((p) => {
       const f = foods.find((x) => x.id === p.food_id);
-      return `<li><span>${esc(p.name)}${p.quantity ? ` · ${esc(p.quantity)}` : ""}<small>${f ? esc(f.name) : "Sem dados nutricionais"}</small></span>
+      return `<li><span>${esc(p.name)}${p.quantity ? ` · ${esc(p.quantity)}` : ""}${cannotHtml(p.name, f?.name)}<small>${f ? esc(f.name) : "Sem dados nutricionais"}</small></span>
         ${f ? "" : `<button class="link" data-new-food="${esc(p.name)}">Cadastrar</button>`}
         <button class="icon" data-pantry-del="${esc(p.id)}" aria-label="Tirar ${esc(p.name)}">×</button></li>`;
     }).join("")}</ul>` : `<p class="empty">Nada na despensa ainda.</p>`}`;
@@ -735,6 +749,9 @@ async function viewProfile() {
       <div class="two" id="goal-plan" ${p.goal === "perder" ? "" : "hidden"}>
         <label>Quantos kg<input name="goal_kg" inputmode="decimal" value="${esc(nf(p.goal_kg ?? 1.5, 1))}"></label>
         <label>Em quantos dias<input name="goal_days" inputmode="numeric" value="${esc(p.goal_days ?? 40)}"></label></div>
+      <label>Alergias ou o que você não pode comer<input name="avoid" maxlength="300" required placeholder="Ex.: amendoim, leite. Ou: nenhuma"
+        value="${esc(profile ? (profile.avoid ?? []).join(", ") || "nenhuma" : "")}"></label>
+      <p class="hint tight">O app tira isso das sugestões e avisa nos registros, mas não lê ingredientes nem contaminação. Confira sempre o rótulo e o preparo.</p>
       <div id="plan-preview" aria-live="polite"></div>
       <label class="check"><input type="checkbox" name="needs_professional" ${p.needs_professional ? "checked" : ""}>
         <span>Estou grávida ou amamentando, tenho ou tive transtorno alimentar, ou tenho uma doença ou uso um remédio que afeta peso ou alimentação.
@@ -764,6 +781,9 @@ async function saveProfile(f) {
   const height = num(v.height_cm), kg = num(v.kg);
   if (!(height >= 120 && height <= 230)) return toast("Informe a altura em centímetros, entre 120 e 230.");
   if ("kg" in v && !(kg >= 30 && kg <= 350)) return toast("Informe um peso entre 30 e 350 kg.");
+  const avoid = parseAvoid(v.avoid);
+  if (!v.avoid.trim()) return toast("Informe as alergias ou escreva nenhuma.");
+  if (avoid.length > 20) return toast("Informe até 20 itens nas alergias.");
   const goal_kg = num(v.goal_kg), goal_days = num(v.goal_days), lose = v.goal === "perder";
   if (lose && !(goal_kg >= 0.5 && goal_kg <= 10)) return toast("O objetivo pode ir de 0,5 a 10 kg.");
   if (lose && !(Number.isInteger(goal_days) && goal_days >= 14 && goal_days <= 365)) return toast("O prazo pode ir de 14 a 365 dias.");
@@ -775,7 +795,7 @@ async function saveProfile(f) {
   await busy($(".primary", f), async () => {
     await store.saveProfile({
       sex: v.sex, birth_date: v.birth_date, height_cm: height, activity: Number(v.activity),
-      goal: v.goal, ...plan, needs_professional: f.needs_professional.checked,
+      goal: v.goal, ...plan, avoid, needs_professional: f.needs_professional.checked,
     });
     if ("kg" in v) await store.saveWeight({ measured_on: dayKey(), weight_kg: kg });
     await loadPerson(me);

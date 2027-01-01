@@ -133,3 +133,5 @@ textarea { width: 100%; font: inherit; font-size: 1rem; color: var(--ink); backg
 #recorder { margin-bottom: .8rem; } .rec-box { margin: 0; padding: .9rem; border: 1.5px solid var(--main); border-radius: .9rem; } .rec-box p { display: flex; align-items: center; gap: .5rem; margin: 0 0 .8rem; } .rec-box b { margin-left: auto; font-size: 1.2rem; } .rec-box small { color: var(--soft); }
 p.rec-box { text-align: center; } .rec-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; background: var(--lanche); margin-right: .5rem; } .rec-dot.live { animation: blink 1.2s infinite; }
 @keyframes blink { 50% { opacity: .25; } } @media (prefers-reduced-motion: reduce) { .rec-dot.live { animation: none; } }
+.allergy { margin: 0; color: var(--danger); font-weight: 600; font-size: .9rem; } .allergy:empty { display: none; }
+em.no { font-style: normal; font-size: .8rem; font-weight: 600; color: var(--danger) !important; } .hint.tight { margin: -.4rem 0 0; }
